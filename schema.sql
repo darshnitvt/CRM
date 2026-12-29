@@ -383,7 +383,10 @@ create index assignments_employee_idx    on public.device_assignments(employee_i
 create index hourly_rates_lookup_idx     on public.hourly_rates(hotel_id, employee_id, effective_from desc);
 create index recordings_hotel_date_idx   on public.recordings(hotel_id, work_date);
 create index recordings_employee_idx     on public.recordings(employee_id, work_date);
-create index recordings_month_idx        on public.recordings(hotel_id, (date_trunc('month', work_date)));
+-- The cast to timestamp is required: date_trunc(text, timestamptz) is only
+-- STABLE (it depends on the session time zone) and Postgres prefers it for a
+-- date argument, which an index expression will not accept.
+create index recordings_month_idx        on public.recordings(hotel_id, (date_trunc('month', work_date::timestamp)::date));
 create index import_files_batch_idx      on public.import_files(batch_id);
 create index import_errors_batch_idx     on public.import_errors(batch_id) where not is_resolved;
 create index statements_hotel_idx        on public.monthly_statements(hotel_id, period_month desc);
@@ -1461,9 +1464,13 @@ begin
     'referrals','referral_commissions','tickets','ticket_forwards',
     'ticket_messages','audit_logs']
   loop
+    -- is_service() is here as well as is_super() so that the service key, which
+    -- the setup script and the seed use, is not stopped by a policy. The function
+    -- layer already trusts it the same way (private.require_super).
     execute format(
       'create policy super_all on public.%I for all to authenticated
-         using (private.is_super()) with check (private.is_super())', t);
+         using (private.is_super() or private.is_service())
+         with check (private.is_super() or private.is_service())', t);
   end loop;
 end $$;
 
@@ -1676,8 +1683,8 @@ end $$;
 
 create policy hour_files_super_admin on storage.objects
   for all to authenticated
-  using (bucket_id = 'hour-files' and private.is_super())
-  with check (bucket_id = 'hour-files' and private.is_super());
+  using (bucket_id = 'hour-files' and (private.is_super() or private.is_service()))
+  with check (bucket_id = 'hour-files' and (private.is_super() or private.is_service()));
 
 
 -- =====================================================================
