@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Secrets. Never commit a key.
+.env
+.env.*
+!.env.example
+!*/.env.local.example
+
+# Build output
+.next/
+out/
+build/
+*.tsbuildinfo
+
+# Editor and OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Claude Code session files
+.claude/
