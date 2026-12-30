@@ -1,7 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   ApprovalStatus,
-  CommissionMethod,
   EmployeeStatus,
   MonthStatus,
   TicketPriority,
@@ -25,7 +24,20 @@ export type EmployeeRateRow = {
   employee_code: string;
   full_name: string;
   status: EmployeeStatus;
+  /** What this employee is paid at: their own rate, or the hotel's. */
   hourly_rate: number | null;
+  /** Set only when the employee has a rate of their own. */
+  own_rate: number | null;
+};
+
+export type EmployeeIngestResult = {
+  rows_received: number;
+  rows_saved: number;
+  /** Already in the system: same name in this hotel, or the same email anywhere. */
+  rows_skipped: number;
+  rows_failed: number;
+  added: { employee_code: string; full_name: string }[];
+  problems: { row: Record<string, unknown>; reason: string }[];
 };
 
 export type DailyAmountRow = {
@@ -57,19 +69,6 @@ export type MonthlyAmount = {
     approved_minutes: number;
     amount: number;
   }>;
-};
-
-export type CommissionRow = {
-  referral_id: string;
-  hotel_id: string;
-  hotel_code: string;
-  referred_by: string | null;
-  paid_by: string | null;
-  method: CommissionMethod;
-  value: number;
-  approved_minutes: number;
-  base_amount: number;
-  amount: number;
 };
 
 export type PerformanceReport = {
@@ -150,7 +149,6 @@ export type SuperAdminDashboard = {
   total_minutes: number;
   approved_minutes: number;
   amount: number;
-  commission: number;
   open_tickets: number;
   import_errors: number;
 };
@@ -212,6 +210,20 @@ async function call<T>(promise: PromiseLike<{ data: unknown; error: { message: s
 export const rpc = {
   employeeRates: (db: DB, hotelId: string) =>
     call<EmployeeRateRow[]>(db.rpc("employee_rates", { p_hotel_id: hotelId })),
+
+  clearHourlyRate: (db: DB, args: { hotelId: string; employeeId: string; from?: string }) =>
+    call<void>(
+      db.rpc("clear_hourly_rate", {
+        p_hotel_id: args.hotelId,
+        p_employee_id: args.employeeId,
+        ...(args.from ? { p_from: args.from } : {}),
+      }),
+    ),
+
+  ingestEmployees: (db: DB, hotelId: string, rows: unknown[]) =>
+    call<EmployeeIngestResult>(
+      db.rpc("ingest_employees", { p_hotel_id: hotelId, p_rows: rows }),
+    ),
 
   setHourlyRate: (
     db: DB,
@@ -278,8 +290,6 @@ export const rpc = {
   unlockMonth: (db: DB, args: { hotelId: string; month: string }) =>
     call<null>(db.rpc("unlock_month", { p_hotel_id: args.hotelId, p_month: args.month })),
 
-  commissionReport: (db: DB, month: string) =>
-    call<CommissionRow[]>(db.rpc("commission_report", { p_month: month })),
 
   performanceReport: (db: DB, args: { hotelId: string; month: string }) =>
     call<PerformanceReport>(

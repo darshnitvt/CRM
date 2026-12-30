@@ -8,7 +8,6 @@ import {
   Clock,
   Coins,
   LifeBuoy,
-  Share2,
   UserCheck,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -59,12 +58,6 @@ export function AdminDashboardClient() {
           value={money(d?.amount)}
           icon={Coins}
           href="/admin/amounts"
-        />
-        <Tile
-          label="Commission earned"
-          value={money(d?.commission)}
-          icon={Share2}
-          href="/admin/referrals"
         />
         <Tile
           label="Open tickets"

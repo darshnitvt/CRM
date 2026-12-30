@@ -101,7 +101,7 @@ function toMinutes(
 }
 
 /** Accepts 2026-12-15 and common spreadsheet date values. */
-function toISODate(value: unknown): string | null {
+export function toISODate(value: unknown): string | null {
   if (value == null || value === "") return null;
 
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
@@ -192,7 +192,7 @@ function mapRows(records: Record<string, unknown>[]): { rows: ParsedRow[]; error
   return { rows, errors };
 }
 
-async function parseDelimited(file: File): Promise<Record<string, unknown>[]> {
+export async function parseDelimited(file: File): Promise<Record<string, unknown>[]> {
   const text = await file.text();
   const result = Papa.parse<Record<string, unknown>>(text, {
     header: true,
@@ -202,12 +202,20 @@ async function parseDelimited(file: File): Promise<Record<string, unknown>[]> {
   return result.data ?? [];
 }
 
-async function parseSheet(file: File): Promise<Record<string, unknown>[]> {
+export async function parseSheet(file: File): Promise<Record<string, unknown>[]> {
   const buffer = await file.arrayBuffer();
   const book = XLSX.read(buffer, { cellDates: true });
   const first = book.SheetNames[0];
   if (!first) return [];
   return XLSX.utils.sheet_to_json<Record<string, unknown>>(book.Sheets[first], { defval: "" });
+}
+
+/** The rows of a CSV, TSV or Excel file, whichever it is. */
+export async function readRecords(file: File): Promise<Record<string, unknown>[]> {
+  const ext = extensionOf(file.name);
+  return ext === ".csv" || ext === ".tsv" || ext === ".txt"
+    ? parseDelimited(file)
+    : parseSheet(file);
 }
 
 /** Reads one file. Unsupported types are skipped, not failed (rule 5.3). */

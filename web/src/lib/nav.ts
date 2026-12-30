@@ -8,12 +8,12 @@ import {
   History,
   LifeBuoy,
   PlugZap,
-  Share2,
   Smartphone,
   Users,
   type LucideIcon,
 } from "lucide-react";
 import type { UserRole } from "./roles";
+import type { Feature } from "./features";
 
 export type NavItem = {
   href: string;
@@ -23,12 +23,17 @@ export type NavItem = {
   stage: number;
   /** What the screen will do, from sections 2.2 to 2.4. */
   summary: string;
+  /**
+   * For a hotel screen: the switch that decides whether this hotel sees it.
+   * Without one, the screen is always shown.
+   */
+  feature?: Feature;
 };
 
 export const NAV: Record<UserRole, NavItem[]> = {
   super_admin: [
     { href: "/admin", label: "Dashboard", icon: Gauge, stage: 1,
-      summary: "Hotels, employees to approve, hours, amounts, commission, open tickets and upload errors." },
+      summary: "Hotels, employees to approve, hours, amounts, open tickets and upload errors." },
     { href: "/admin/hotels", label: "Hotels", icon: Building2, stage: 2,
       summary: "Add and manage hotels: owner details, address, joining date, currency and hourly rate." },
     { href: "/admin/employees", label: "Employees", icon: Users, stage: 2,
@@ -39,8 +44,6 @@ export const NAV: Record<UserRole, NavItem[]> = {
       summary: "Receive hours by API, upload or typing. Edit until the month is locked. See the error list." },
     { href: "/admin/amounts", label: "Amounts", icon: Coins, stage: 3,
       summary: "Daily and monthly amounts for every hotel. Lock a month to make it final, or unlock to correct it." },
-    { href: "/admin/referrals", label: "Referrals", icon: Share2, stage: 5,
-      summary: "Set up referrals and see the commission the CRM earns on the data of referred hotels." },
     { href: "/admin/performance", label: "Performance", icon: CalendarClock, stage: 5,
       summary: "Compare hotels by total hours, approved hours, approval rate and monthly amount." },
     { href: "/admin/tickets", label: "Tickets", icon: LifeBuoy, stage: 4,
@@ -56,15 +59,15 @@ export const NAV: Record<UserRole, NavItem[]> = {
     { href: "/hotel/employees", label: "Employees", icon: Users, stage: 2,
       summary: "Add and edit your employees. New employees wait for Super Admin approval." },
     { href: "/hotel/hours", label: "Hours", icon: Clock, stage: 3,
-      summary: "View your employees' total and approved hours." },
+      summary: "View your employees' total and approved hours.", feature: "hours" },
     { href: "/hotel/amounts", label: "Amounts", icon: Coins, stage: 3,
-      summary: "Daily amounts, the running monthly estimate and the final monthly amount." },
+      summary: "Daily amounts, the running monthly estimate and the final monthly amount.", feature: "amounts" },
     { href: "/hotel/performance", label: "Performance", icon: CalendarClock, stage: 5,
-      summary: "Your total hours, approved hours, approval rate and 6-month trend." },
+      summary: "Your total hours, approved hours, approval rate and 6-month trend.", feature: "performance" },
     { href: "/hotel/tickets", label: "Tickets", icon: LifeBuoy, stage: 4,
-      summary: "Raise a query, follow its status and reply to the Super Admin." },
+      summary: "Raise a query, follow its status and reply to the Super Admin.", feature: "tickets" },
     { href: "/hotel/history", label: "History", icon: History, stage: 5,
-      summary: "Your past months and your own changes." },
+      summary: "Your past months and your own changes.", feature: "history" },
   ],
   niyojan: [
     { href: "/niyojan", label: "Dashboard", icon: Gauge, stage: 1,

@@ -1,3 +1,4 @@
+import type { HotelFeatures } from "./features";
 import type { UserRole } from "./roles";
 
 /** Why a login was refused. Each one gets its own clear message on the login screen. */
@@ -59,7 +60,7 @@ export type AccessHotel = {
   hotel_code: string;
   name: string;
   status: "active" | "suspended" | "closed";
-};
+} & HotelFeatures;
 
 export type AccessResult =
   | { ok: true; profile: AccessProfile; hotel: AccessHotel | null }

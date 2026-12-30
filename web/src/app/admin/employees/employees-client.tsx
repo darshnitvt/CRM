@@ -2,8 +2,10 @@
 
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Check, X } from "lucide-react";
+import { Check, Upload, X } from "lucide-react";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import { rpc } from "@/lib/api/rpc";
 import { useAsync } from "@/hooks/use-async";
 import { DataTable } from "@/components/data-table";
 import { StatusBadge } from "@/components/status-badge";
@@ -17,6 +19,8 @@ import type { Employee, EmployeeStatus } from "@/lib/database.types";
 type Row = Employee & {
   hotels: { hotel_code: string; name: string; currency: string } | null;
   rate: number | null;
+  /** Set only when this employee has a rate of their own, not the hotel's. */
+  ownRate: number | null;
 };
 
 export function EmployeesClient({ initialHotelId }: { initialHotelId: string }) {
@@ -50,18 +54,36 @@ export function EmployeesClient({ initialHotelId }: { initialHotelId: string }) 
 
     // Today's rate per employee comes from employee_rates, one call per hotel.
     const hotelIds = [...new Set(rows.map((r) => r.hotel_id))];
-    const rateMap = new Map<string, number | null>();
+    const rateMap = new Map<string, { rate: number | null; own: number | null }>();
     await Promise.all(
       hotelIds.map(async (id) => {
-        const { data: rates } = await db.rpc("employee_rates", { p_hotel_id: id });
-        (rates ?? []).forEach((r: { employee_id: string; hourly_rate: number | null }) =>
-          rateMap.set(r.employee_id, r.hourly_rate),
+        const rates = await rpc.employeeRates(db, id);
+        rates.forEach((r) =>
+          rateMap.set(r.employee_id, { rate: r.hourly_rate, own: r.own_rate }),
         );
       }),
     );
 
-    return rows.map((r) => ({ ...r, rate: rateMap.get(r.id) ?? null }));
+    return rows.map((r) => ({
+      ...r,
+      rate: rateMap.get(r.id)?.rate ?? null,
+      ownRate: rateMap.get(r.id)?.own ?? null,
+    }));
   }, [hotelId, status]);
+
+  /**
+   * Ends this employee's own rate from today, so they go back to the hotel's.
+   * Past months keep what they were paid at: clear_hourly_rate closes the rate
+   * off rather than deleting it.
+   */
+  async function applyHotelRate(employeeId: string, hotelId: string) {
+    try {
+      await rpc.clearHourlyRate(createClient(), { hotelId, employeeId });
+      reload();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+    }
+  }
 
   async function setEmployeeStatus(id: string, next: EmployeeStatus) {
     const db = createClient();
@@ -102,14 +124,20 @@ export function EmployeesClient({ initialHotelId }: { initialHotelId: string }) 
       {
         accessorKey: "rate",
         header: "Rate",
-        cell: ({ row }) =>
-          row.original.rate == null ? (
-            <span className="text-[var(--muted-foreground)]">Hotel rate</span>
-          ) : (
+        cell: ({ row }) => {
+          const e = row.original;
+          if (e.rate == null) {
+            return <span className="text-[var(--muted-foreground)]">No rate set</span>;
+          }
+          return (
             <span className="tabular">
-              {money(row.original.rate, row.original.hotels?.currency ?? "USD")}
+              {money(e.rate, e.hotels?.currency ?? "USD")}
+              <span className="ml-1.5 text-[11px] font-normal text-[var(--muted-foreground)]">
+                {e.ownRate == null ? "hotel rate" : "own rate"}
+              </span>
             </span>
-          ),
+          );
+        },
       },
       {
         accessorKey: "status",
@@ -133,9 +161,18 @@ export function EmployeesClient({ initialHotelId }: { initialHotelId: string }) 
                   <SetRateDialog
                     hotelId={e.hotel_id}
                     employeeId={e.id}
-                    label="Set own rate"
+                    label={e.ownRate == null ? "Set own rate" : "Change own rate"}
                     onDone={reload}
                   />
+                  {e.ownRate != null ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => applyHotelRate(e.id, e.hotel_id)}
+                    >
+                      Use hotel rate
+                    </Button>
+                  ) : null}
                   <Button
                     size="sm"
                     variant="ghost"
@@ -204,6 +241,11 @@ export function EmployeesClient({ initialHotelId }: { initialHotelId: string }) 
               <option value="active">Active</option>
               <option value="inactive">Inactive</option>
             </Select>
+            <Button asChild variant="outline" size="sm">
+              <Link href="/admin/employees/import">
+                <Upload /> Import
+              </Link>
+            </Button>
           </>
         }
       />

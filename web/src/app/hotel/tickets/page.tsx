@@ -1,11 +1,11 @@
 import { PageHeader } from "@/components/page-header";
-import { requireRole } from "@/lib/auth";
+import { requireFeature } from "@/lib/auth";
 import { HotelTicketsClient } from "./tickets-client";
 
 export const instant = false;
 
 export default async function HotelTicketsPage() {
-  const { profile } = await requireRole("hotel_admin");
+  const { profile } = await requireFeature("hotel_admin", "tickets");
   return (
     <>
       <PageHeader

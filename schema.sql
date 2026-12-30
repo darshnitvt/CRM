@@ -1,12 +1,11 @@
 -- =====================================================================
--- Hotel and Niyojan ERP CRM
+-- TVT-CRM
 -- Database schema for Supabase (PostgreSQL 15 or later)
 --
 -- Built from the Final Documentation, sections 7 and 8:
---   20 tables, 13 enum types, 22 functions, Row Level Security on all.
+--   18 tables, 12 enum types, 23 functions, Row Level Security on all.
 --
 -- The CRM pays the hotel for approved hours. The hotel is never charged.
--- Referral commission is income for the CRM and no hotel can see it.
 --
 -- Run once in the Supabase SQL Editor on a new, empty project.
 -- =====================================================================
@@ -29,7 +28,6 @@ create type public.recording_source   as enum ('api','upload','manual');
 create type public.import_source      as enum ('api','file','folder');
 create type public.import_status      as enum ('running','done','partial','failed','skipped');
 create type public.month_status       as enum ('open','locked');
-create type public.commission_method  as enum ('fixed_monthly','percent_of_amount','per_hour');
 create type public.ticket_source      as enum ('hotel','niyojan','super_admin');
 create type public.ticket_status      as enum ('open','in_progress','waiting','resolved','closed');
 create type public.ticket_priority    as enum ('low','normal','high','urgent');
@@ -67,6 +65,13 @@ create table public.hotels (
   currency          char(3) not null default 'USD' check (currency ~ '^[A-Z]{3}$'),
   login_email       text unique,
   status            public.hotel_status not null default 'active',
+  -- Which screens this hotel sees. The Super Admin turns them on and off from
+  -- the hotel's own page; Employees has no flag because hours need employees.
+  feature_hours       boolean not null default true,
+  feature_amounts     boolean not null default true,
+  feature_performance boolean not null default true,
+  feature_tickets     boolean not null default true,
+  feature_history     boolean not null default true,
   last_employee_no  integer not null default 0,
   last_device_no    integer not null default 0,
   created_by        uuid,
@@ -246,7 +251,7 @@ create table public.recordings (
   constraint recordings_approved_ck check (approved_minutes between 0 and total_minutes)
 );
 
--- ---------- Module D: Amounts and referrals ----------
+-- ---------- Module D: Amounts ----------
 
 -- monthly_statements: what the CRM owes one hotel for one month.
 create table public.monthly_statements (
@@ -281,35 +286,6 @@ create table public.daily_amounts (
   foreign key (statement_id, hotel_id) references public.monthly_statements(id, hotel_id) on delete cascade,
   foreign key (employee_id, hotel_id)  references public.employees(id, hotel_id) on delete restrict,
   unique (employee_id, work_date)
-);
-
--- referrals: commission the CRM earns on a referred hotel's data.
-create table public.referrals (
-  id           uuid primary key default gen_random_uuid(),
-  hotel_id     uuid not null references public.hotels(id) on delete cascade,
-  referred_by  text,
-  paid_by      text,
-  method       public.commission_method not null default 'per_hour',
-  value        numeric(10,2) not null check (value >= 0),
-  starts_on    date not null default current_date,
-  ends_on      date,
-  is_active    boolean not null default true,
-  created_at   timestamptz not null default now(),
-  updated_at   timestamptz not null default now(),
-  constraint referrals_percent_ck check (method <> 'percent_of_amount' or value <= 100),
-  constraint referrals_dates_ck   check (ends_on is null or ends_on >= starts_on)
-);
-
-create table public.referral_commissions (
-  id                uuid primary key default gen_random_uuid(),
-  referral_id       uuid not null references public.referrals(id) on delete cascade,
-  hotel_id          uuid not null references public.hotels(id) on delete restrict,
-  statement_id      uuid not null references public.monthly_statements(id) on delete cascade,
-  approved_minutes  integer not null,
-  base_amount       numeric(12,2) not null,
-  amount            numeric(12,2) not null,
-  created_at        timestamptz not null default now(),
-  unique (referral_id, statement_id)
 );
 
 -- ---------- Module E: Tickets ----------
@@ -392,8 +368,6 @@ create index import_errors_batch_idx     on public.import_errors(batch_id) where
 create index statements_hotel_idx        on public.monthly_statements(hotel_id, period_month desc);
 create index daily_amounts_statement_idx on public.daily_amounts(statement_id);
 create index daily_amounts_lookup_idx    on public.daily_amounts(hotel_id, work_date);
-create index referrals_hotel_idx         on public.referrals(hotel_id) where is_active;
-create index commissions_statement_idx   on public.referral_commissions(statement_id);
 create index tickets_status_idx          on public.tickets(status, created_at desc);
 create index tickets_hotel_idx           on public.tickets(hotel_id);
 create index ticket_messages_ticket_idx  on public.ticket_messages(ticket_id, created_at);
@@ -612,7 +586,6 @@ create trigger set_updated_at before update on public.device_assignments  for ea
 create trigger set_updated_at before update on public.hourly_rates        for each row execute function private.set_updated_at();
 create trigger set_updated_at before update on public.recordings          for each row execute function private.set_updated_at();
 create trigger set_updated_at before update on public.monthly_statements  for each row execute function private.set_updated_at();
-create trigger set_updated_at before update on public.referrals           for each row execute function private.set_updated_at();
 create trigger set_updated_at before update on public.tickets             for each row execute function private.set_updated_at();
 
 create trigger hotel_codes      before insert           on public.hotels     for each row execute function private.hotel_before_write();
@@ -630,7 +603,6 @@ create trigger audit after insert or update or delete on public.device_assignmen
 create trigger audit after insert or update or delete on public.hourly_rates       for each row execute function private.write_audit();
 create trigger audit after insert or update or delete on public.recordings         for each row execute function private.write_audit();
 create trigger audit after insert or update or delete on public.monthly_statements for each row execute function private.write_audit();
-create trigger audit after insert or update or delete on public.referrals          for each row execute function private.write_audit();
 create trigger audit after insert or update or delete on public.tickets            for each row execute function private.write_audit();
 
 -- =====================================================================
@@ -677,9 +649,11 @@ $$;
 -- =====================================================================
 
 -- 1. Employees of a hotel with today's rate.
+--    hourly_rate is what this employee is actually paid at; own_rate is set only
+--    when that comes from a rate of their own rather than the hotel's.
 create function public.employee_rates(p_hotel_id uuid)
 returns table (employee_id uuid, employee_code text, full_name text,
-               status public.employee_status, hourly_rate numeric)
+               status public.employee_status, hourly_rate numeric, own_rate numeric)
 language plpgsql stable security definer set search_path = '' as $$
 begin
   if not (private.is_super() or coalesce(private.my_hotel() = p_hotel_id, false)) then
@@ -687,7 +661,11 @@ begin
   end if;
   return query
     select e.id, e.employee_code, e.full_name, e.status,
-           private.rate_for(e.hotel_id, e.id, current_date)
+           private.rate_for(e.hotel_id, e.id, current_date),
+           (select r.hourly_rate from public.hourly_rates r
+             where r.hotel_id = e.hotel_id and r.employee_id = e.id
+               and r.effective_from <= current_date
+               and (r.effective_to is null or r.effective_to >= current_date))
       from public.employees e where e.hotel_id = p_hotel_id order by e.employee_no;
 end $$;
 
@@ -717,6 +695,84 @@ begin
   values (p_hotel_id, p_employee_id, p_rate, p_from, (select auth.uid()))
   returning id into v_id;
   return v_id;
+end $$;
+
+-- 2b. Ends an employee's own rate, so they fall back to the hotel's rate.
+create function public.clear_hourly_rate(p_hotel_id uuid, p_employee_id uuid,
+                                         p_from date default current_date)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.require_super();
+  if p_employee_id is null then
+    raise exception 'This removes an employee rate. The hotel rate cannot be removed, only changed';
+  end if;
+  if exists (select 1 from public.monthly_statements
+              where hotel_id = p_hotel_id and status = 'locked'
+                and period_month >= date_trunc('month', p_from)::date) then
+    raise exception 'The rate cannot change inside a locked month';
+  end if;
+
+  -- A rate that never applied is deleted; one that did is closed off, so the
+  -- months already paid keep the rate they were paid at.
+  delete from public.hourly_rates
+   where hotel_id = p_hotel_id and employee_id = p_employee_id
+     and effective_from >= p_from;
+
+  update public.hourly_rates set effective_to = p_from - 1
+   where hotel_id = p_hotel_id and employee_id = p_employee_id
+     and (effective_to is null or effective_to >= p_from);
+end $$;
+
+-- 2c. Adds many employees at once from a file. A bad row is reported and skipped;
+--     the rest are still added. Row format: {full_name, phone, email, job_title,
+--     joined_on}. Running the same file twice adds nobody twice.
+create function public.ingest_employees(p_hotel_id uuid, p_rows jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare r jsonb; v_name text; v_email text; v_phone text;
+        ok integer := 0; dup integer := 0; bad integer := 0;
+        added jsonb := '[]'::jsonb; problems jsonb := '[]'::jsonb; v_code text;
+begin
+  if not (private.is_super() or coalesce(private.my_hotel() = p_hotel_id, false)) then
+    raise exception 'Not allowed' using errcode = '42501';
+  end if;
+  if jsonb_typeof(p_rows) is distinct from 'array' then
+    raise exception 'A list of rows is needed';
+  end if;
+
+  for r in select * from jsonb_array_elements(p_rows) loop
+    begin
+      v_name  := nullif(btrim(coalesce(r ->> 'full_name', '')), '');
+      v_email := lower(nullif(btrim(coalesce(r ->> 'email', '')), ''));
+      v_phone := nullif(btrim(coalesce(r ->> 'phone', '')), '');
+
+      if v_name is null then raise exception 'The name is empty'; end if;
+
+      -- Already here? Same name in this hotel, or the same email anywhere.
+      if exists (select 1 from public.employees e
+                  where e.hotel_id = p_hotel_id and lower(e.full_name) = lower(v_name))
+         or (v_email is not null
+             and exists (select 1 from public.employees e where lower(e.email) = v_email)) then
+        dup := dup + 1;
+        continue;
+      end if;
+
+      insert into public.employees (hotel_id, full_name, phone, email, job_title, joined_on)
+      values (p_hotel_id, v_name, v_phone, v_email,
+              nullif(btrim(coalesce(r ->> 'job_title', '')), ''),
+              nullif(r ->> 'joined_on', '')::date)
+      returning employee_code into v_code;
+
+      ok := ok + 1;
+      added := added || jsonb_build_object('employee_code', v_code, 'full_name', v_name);
+    exception when others then
+      bad := bad + 1;
+      problems := problems || jsonb_build_object('row', r, 'reason', sqlerrm);
+    end;
+  end loop;
+
+  return jsonb_build_object('rows_received', jsonb_array_length(p_rows),
+                            'rows_saved', ok, 'rows_skipped', dup, 'rows_failed', bad,
+                            'added', added, 'problems', problems);
 end $$;
 
 -- 3. Sets the login domain and fills in the login emails that are missing.
@@ -826,7 +882,8 @@ begin
         (hotel_id, employee_id, device_id, external_recording_id, work_date,
          total_minutes, approved_minutes, source, import_batch_id, import_file_id)
       values (e.hotel_id, e.id, v_dev, v_ext, v_date, v_total, v_approved,
-              case when p_file_id is null then 'api' else 'upload' end, v_batch, p_file_id)
+              (case when p_file_id is null then 'api' else 'upload' end)::public.recording_source,
+              v_batch, p_file_id)
       on conflict (external_recording_id) do update
          set hotel_id = excluded.hotel_id,
              employee_id = excluded.employee_id,
@@ -872,15 +929,15 @@ begin
 
   update public.import_batches
      set finished_at = now(),
-         status = case when b.rows_saved = 0 and b.rows_failed > 0 then 'failed'
-                       when b.rows_failed > 0 then 'partial'
-                       else 'done' end
+         status = (case when b.rows_saved = 0 and b.rows_failed > 0 then 'failed'
+                        when b.rows_failed > 0 then 'partial'
+                        else 'done' end)::public.import_status
    where id = p_batch_id;
 
   update public.import_files
-     set status = case when rows_saved = 0 and rows_failed > 0 then 'failed'
-                       when rows_failed > 0 then 'partial'
-                       else 'done' end
+     set status = (case when rows_saved = 0 and rows_failed > 0 then 'failed'
+                        when rows_failed > 0 then 'partial'
+                        else 'done' end)::public.import_status
    where batch_id = p_batch_id and status = 'running';
 end $$;
 
@@ -945,12 +1002,11 @@ begin
   return result;
 end $$;
 
--- 10. Locks a finished month and saves its amounts and commission.
+-- 10. Locks a finished month and saves its amounts.
 create function public.lock_month(p_hotel_id uuid, p_month date) returns uuid
 language plpgsql security definer set search_path = '' as $$
 declare m_start date; m_end date; h public.hotels; v_stmt uuid;
         v_total integer; v_approved integer; v_amount numeric;
-        f record; v_base numeric; v_min bigint; v_commission numeric;
 begin
   perform private.require_super();
 
@@ -998,25 +1054,6 @@ begin
          total_amount = v_amount, currency = h.currency
    where id = v_stmt;
 
-  -- Commission the CRM earns on this hotel's data.
-  delete from public.referral_commissions where statement_id = v_stmt;
-
-  for f in select * from public.referrals
-            where hotel_id = p_hotel_id and is_active
-              and starts_on <= m_end and (ends_on is null or ends_on >= m_start) loop
-    v_base := v_amount;
-    v_min := v_approved;
-    v_commission := case f.method
-                      when 'fixed_monthly' then f.value
-                      when 'percent_of_amount' then round(v_base * f.value / 100, 2)
-                      else round(v_min / 60.0 * f.value, 2)
-                    end;
-
-    insert into public.referral_commissions
-      (referral_id, hotel_id, statement_id, approved_minutes, base_amount, amount)
-    values (f.id, p_hotel_id, v_stmt, v_min, v_base, v_commission);
-  end loop;
-
   return v_stmt;
 end $$;
 
@@ -1032,35 +1069,12 @@ begin
    where hotel_id = p_hotel_id and period_month = m_start for update;
   if v_stmt is null then raise exception 'That month has never been locked'; end if;
 
-  delete from public.referral_commissions where statement_id = v_stmt;
   delete from public.daily_amounts where statement_id = v_stmt;
 
   update public.monthly_statements
      set status = 'open', locked_at = null, locked_by = null,
          total_minutes = null, approved_minutes = null, total_amount = null, currency = null
    where id = v_stmt;
-end $$;
-
--- 12. Commission the CRM earns from each referral in a month.
-create function public.commission_report(p_month date default current_date)
-returns table (referral_id uuid, hotel_id uuid, hotel_code text,
-               referred_by text, paid_by text, method public.commission_method, value numeric,
-               approved_minutes integer, base_amount numeric, amount numeric)
-language plpgsql stable security definer set search_path = '' as $$
-declare m_start date;
-begin
-  perform private.require_super();
-  m_start := date_trunc('month', p_month)::date;
-
-  return query
-    select c.referral_id, c.hotel_id, h.hotel_code, r.referred_by, r.paid_by,
-           r.method, r.value, c.approved_minutes, c.base_amount, c.amount
-      from public.referral_commissions c
-      join public.referrals r on r.id = c.referral_id
-      join public.hotels h on h.id = c.hotel_id
-      join public.monthly_statements s on s.id = c.statement_id
-     where s.period_month = m_start
-     order by c.amount desc;
 end $$;
 
 -- 13. Performance of one hotel and its employees, with a 6-month trend.
@@ -1311,8 +1325,6 @@ begin
     'total_minutes', v_total,
     'approved_minutes', v_approved,
     'amount', v_amount,
-    'commission', coalesce((select sum(c.amount) from public.referral_commissions c
-                             where c.period_month = m_start), 0),
     'open_tickets', (select count(*) from public.tickets
                       where status in ('open', 'in_progress', 'waiting')),
     'import_errors', (select count(*) from public.import_errors e
@@ -1423,8 +1435,6 @@ alter table public.import_errors         enable row level security;
 alter table public.recordings            enable row level security;
 alter table public.monthly_statements    enable row level security;
 alter table public.daily_amounts         enable row level security;
-alter table public.referrals             enable row level security;
-alter table public.referral_commissions  enable row level security;
 alter table public.tickets               enable row level security;
 alter table public.ticket_forwards       enable row level security;
 alter table public.ticket_messages       enable row level security;
@@ -1445,8 +1455,6 @@ alter table public.import_errors         force row level security;
 alter table public.recordings            force row level security;
 alter table public.monthly_statements    force row level security;
 alter table public.daily_amounts         force row level security;
-alter table public.referrals             force row level security;
-alter table public.referral_commissions  force row level security;
 alter table public.tickets               force row level security;
 alter table public.ticket_forwards       force row level security;
 alter table public.ticket_messages       force row level security;
@@ -1461,7 +1469,7 @@ begin
     'app_settings','hotels','profiles','hotel_owners','employees','devices',
     'device_assignments','hourly_rates','import_batches','import_files',
     'import_errors','recordings','monthly_statements','daily_amounts',
-    'referrals','referral_commissions','tickets','ticket_forwards',
+    'tickets','ticket_forwards',
     'ticket_messages','audit_logs']
   loop
     -- is_service() is here as well as is_super() so that the service key, which
@@ -1516,7 +1524,6 @@ create policy hotel_read_amounts on public.daily_amounts
 create policy hotel_read_history on public.audit_logs
   for select to authenticated using (hotel_id = private.my_hotel());
 
--- Referrals and commissions are the CRM's own earnings: the hotel never sees them.
 -- import_batches, import_files and import_errors belong to the Super Admin's
 -- upload screen, so they get no hotel policy either.
 
@@ -1587,7 +1594,17 @@ create policy hotel_write_messages on public.ticket_messages
 -- =====================================================================
 
 revoke all on schema private from anon, authenticated;
-grant usage on schema public to anon, authenticated;
+grant usage on schema public to anon, authenticated, service_role;
+
+-- The service role is the setup script and the Edge Functions. It bypasses RLS,
+-- so it needs the table rights outright; Supabase grants a new table nothing.
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+grant all on all functions in schema public to service_role;
+alter default privileges in schema public
+  grant all on tables to service_role;
+alter default privileges in schema public
+  grant all on sequences to service_role;
 
 -- The private schema is never exposed to the API (Settings > API > Exposed schemas),
 -- so these three helpers only ever tell a login about itself. Row Level Security
@@ -1603,7 +1620,6 @@ grant select on public.app_settings, public.hotels, public.profiles,
                public.device_assignments, public.hourly_rates,
                public.import_batches, public.import_files, public.import_errors,
                public.recordings, public.monthly_statements, public.daily_amounts,
-               public.referrals, public.referral_commissions,
                public.tickets, public.ticket_forwards, public.ticket_messages,
                public.audit_logs
   to authenticated;
@@ -1613,17 +1629,18 @@ grant insert, update, delete on
                public.employees, public.devices, public.device_assignments,
                public.hourly_rates, public.import_batches, public.import_files,
                public.import_errors, public.recordings, public.monthly_statements,
-               public.referrals, public.tickets, public.ticket_forwards,
-               public.ticket_messages
+               public.tickets, public.ticket_forwards, public.ticket_messages
   to authenticated;
 
--- profiles, daily_amounts, referral_commissions and audit_logs are written by
+-- profiles, daily_amounts and audit_logs are written by
 -- functions and triggers only, so no write grant is given here.
 
 -- The 22 functions are the real interface.
 grant execute on function
   public.employee_rates(uuid),
   public.set_hourly_rate(uuid, numeric, uuid, date),
+  public.clear_hourly_rate(uuid, uuid, date),
+  public.ingest_employees(uuid, jsonb),
   public.set_login_domain(text),
   public.link_login(uuid, text, uuid, text, boolean, timestamptz),
   public.start_import(text, text),
@@ -1633,7 +1650,6 @@ grant execute on function
   public.monthly_amount(uuid, date),
   public.lock_month(uuid, date),
   public.unlock_month(uuid, date),
-  public.commission_report(date),
   public.performance_report(uuid, date),
   public.performance_by_hotel(date),
   public.forward_ticket(uuid, text),
@@ -1646,7 +1662,8 @@ grant execute on function
   public.dashboard_niyojan(date)
   to authenticated;
 
--- Nothing at all is readable without a login.
+-- Nothing at all is readable without a login. (anon only: the service role keeps
+-- the rights granted above, and authenticated keeps the narrow ones.)
 revoke all on all tables in schema public from anon;
 revoke all on all functions in schema public from anon;
 

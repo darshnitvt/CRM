@@ -16,7 +16,6 @@ export type RecordingSource = "api" | "upload" | "manual";
 export type ImportSource = "api" | "file" | "folder";
 export type ImportStatus = "running" | "done" | "partial" | "failed" | "skipped";
 export type MonthStatus = "open" | "locked";
-export type CommissionMethod = "fixed_monthly" | "percent_of_amount" | "per_hour";
 export type TicketSource = "hotel" | "niyojan" | "super_admin";
 export type TicketStatus = "open" | "in_progress" | "waiting" | "resolved" | "closed";
 export type TicketPriority = "low" | "normal" | "high" | "urgent";
@@ -55,6 +54,12 @@ export type Hotel = {
   currency: string;
   login_email: string | null;
   status: HotelStatus;
+  /** Which screens this hotel sees. Employees has no switch: hours need employees. */
+  feature_hours: boolean;
+  feature_amounts: boolean;
+  feature_performance: boolean;
+  feature_tickets: boolean;
+  feature_history: boolean;
   last_employee_no: number;
   last_device_no: number;
   created_by: string | null;
@@ -224,31 +229,6 @@ export type DailyAmount = {
   total_minutes: number;
   approved_minutes: number;
   hourly_rate: number | null;
-  amount: number;
-  created_at: string;
-};
-
-export type Referral = {
-  id: string;
-  hotel_id: string;
-  referred_by: string | null;
-  paid_by: string | null;
-  method: CommissionMethod;
-  value: number;
-  starts_on: string;
-  ends_on: string | null;
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-};
-
-export type ReferralCommission = {
-  id: string;
-  referral_id: string;
-  hotel_id: string;
-  statement_id: string;
-  approved_minutes: number;
-  base_amount: number;
   amount: number;
   created_at: string;
 };

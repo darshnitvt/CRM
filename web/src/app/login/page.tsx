@@ -8,7 +8,7 @@ import { isSupabaseConfigured } from "@/lib/env";
 export const instant = false;
 
 
-export const metadata: Metadata = { title: "Sign in - ERP CRM" };
+export const metadata: Metadata = { title: "Sign in - TVT-CRM" };
 
 export default async function LoginPage({
   searchParams,
@@ -28,7 +28,7 @@ export default async function LoginPage({
     <main className="flex min-h-screen items-center justify-center bg-[var(--secondary)] px-4 py-10">
       <div className="w-full max-w-sm">
         <div className="mb-7 text-center">
-          <h1 className="text-xl font-semibold tracking-tight">Hotel &amp; Niyojan ERP CRM</h1>
+          <h1 className="text-xl font-semibold tracking-tight">TVT-CRM</h1>
           <p className="mt-1 text-sm text-[var(--muted-foreground)]">
             Sign in to open your dashboard.
           </p>

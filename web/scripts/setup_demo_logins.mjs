@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // =====================================================================
-// Hotel and Niyojan ERP CRM - create the logins (Final Documentation, 11)
+// TVT-CRM - create the logins (Final Documentation, 11)
 //
 // Run this ONCE after schema.sql, with the secret key in the environment:
 //
 //   SUPABASE_URL=https://xxxx.supabase.co \
 //   SUPABASE_SECRET_KEY=sb_secret_... \
-//   LOGIN_DOMAIN=niyojan-demo.com \
+//   LOGIN_DOMAIN=tvtcrm.com \
 //   node scripts/setup_demo_logins.mjs
 //
 // It creates the Super Admin, the Niyojan login and one demo hotel, links
@@ -26,7 +26,7 @@ import { randomInt } from "node:crypto";
 
 const URL = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
 const KEY = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY;
-const DOMAIN = (process.env.LOGIN_DOMAIN ?? "niyojan-demo.com").trim().toLowerCase();
+const DOMAIN = (process.env.LOGIN_DOMAIN ?? "tvtcrm.com").trim().toLowerCase();
 const DAYS = Number(process.env.DEMO_DAYS ?? 30);
 const HOTEL_NAME = process.env.DEMO_HOTEL_NAME ?? "Demo Hotel";
 const HOTEL_RATE = Number(process.env.DEMO_HOURLY_RATE ?? 5);

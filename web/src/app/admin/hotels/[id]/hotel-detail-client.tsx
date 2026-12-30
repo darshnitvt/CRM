@@ -8,10 +8,10 @@ import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { SetRateDialog } from "./set-rate-dialog";
+import { FeatureToggles } from "./feature-toggles";
 import { money, shortDate } from "@/lib/format";
 import type { Hotel, HotelOwner, HourlyRate, HotelStatus } from "@/lib/database.types";
 
@@ -203,6 +203,8 @@ export function HotelDetailClient({ hotelId }: { hotelId: string }) {
           </Card>
         </div>
       </div>
+
+      <FeatureToggles hotel={hotel} onDone={reload} />
 
       <Card className="mt-5">
         <CardHeader className="flex-row items-center justify-between gap-4">

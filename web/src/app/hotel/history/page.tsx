@@ -1,9 +1,12 @@
 import { PageHeader } from "@/components/page-header";
 import { HistoryView } from "@/components/history-view";
+import { requireFeature } from "@/lib/auth";
 
 export const instant = false;
 
-export default function HotelHistoryPage() {
+export default async function HotelHistoryPage() {
+  await requireFeature("hotel_admin", "history");
+
   return (
     <>
       <PageHeader

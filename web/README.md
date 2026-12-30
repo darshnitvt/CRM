@@ -1,4 +1,4 @@
-# Hotel and Niyojan ERP CRM - web app
+# TVT-CRM - web app
 
 One Next.js application with three dashboards: Super Admin, Hotel Admin and Niyojan.
 Built to the stack in section 6 of the Final Documentation.
@@ -32,7 +32,7 @@ and 8 of the Final Documentation, but the SQL for it has not been supplied. See
    ```bash
    SUPABASE_URL=https://xxxx.supabase.co \
    SUPABASE_SECRET_KEY=sb_secret_... \
-   LOGIN_DOMAIN=niyojan-demo.com \
+   LOGIN_DOMAIN=tvtcrm.com \
    node scripts/setup_demo_logins.mjs
    ```
 

@@ -3,10 +3,24 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import type { NavItem } from "@/lib/nav";
+import { NAV } from "@/lib/nav";
+import { isOn, type HotelFeatures } from "@/lib/features";
+import type { UserRole } from "@/lib/roles";
 
-export function SidebarNav({ items }: { items: NavItem[] }) {
+// The role, not the items. NAV carries lucide icon components, and a React
+// component is not serializable: handing one from a Server Component to a Client
+// Component as a prop is what "Only plain objects can be passed" complains about.
+// Importing NAV here keeps the icons on the client side of the boundary.
+export function SidebarNav({
+  role,
+  features,
+}: {
+  role: UserRole;
+  features: HotelFeatures | null;
+}) {
   const pathname = usePathname();
+  // A screen the Super Admin has switched off for this hotel is not listed.
+  const items = NAV[role].filter((item) => !item.feature || isOn(features, item.feature));
 
   return (
     <nav className="flex flex-col gap-0.5 px-3" aria-label="Dashboard sections">

@@ -1,3 +1,4 @@
+import { io } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
@@ -9,6 +10,7 @@ import {
 } from "@/lib/access";
 import { ROLE_HOME, isUserRole, type UserRole } from "@/lib/roles";
 import { isSupabaseConfigured } from "@/lib/env";
+import { isOn, type Feature } from "@/lib/features";
 
 export type Session = { profile: AccessProfile; hotel: AccessHotel | null };
 
@@ -22,6 +24,12 @@ export async function loadAccess(): Promise<AccessResult | null> {
   // even when Supabase is not configured -- otherwise a build with no
   // environment variables would bake "redirect to /login" into each dashboard.
   await cookies();
+
+  // The access rules compare access_expires_at against the current time, and
+  // Next 16 refuses to read the clock while prerendering: a cached answer to
+  // "has this login expired?" would be wrong the moment it was cached. io()
+  // says this render happens per request, which is true of every screen here.
+  await io();
 
   if (!isSupabaseConfigured()) return null;
 
@@ -61,7 +69,8 @@ export async function loadAccess(): Promise<AccessResult | null> {
   if (profile.role === "hotel_admin" && profile.hotel_id) {
     const { data: h } = await supabase
       .from("hotels")
-      .select("id, hotel_code, name, status")
+      // One string literal, not a built-up one: supabase-js reads this at type level.
+      .select("id, hotel_code, name, status, feature_hours, feature_amounts, feature_performance, feature_tickets, feature_history")
       .eq("id", profile.hotel_id)
       .maybeSingle();
     if (h) hotel = h as AccessHotel;
@@ -86,4 +95,17 @@ export async function requireRole(role: UserRole): Promise<Session> {
   }
 
   return { profile: result.profile, hotel: result.hotel };
+}
+
+/**
+ * For a hotel screen the Super Admin can switch off. Sends the hotel back to its
+ * own dashboard rather than showing an empty page, and leaves the Super Admin and
+ * Niyojan alone, since the switches are per hotel.
+ */
+export async function requireFeature(role: UserRole, feature: Feature): Promise<Session> {
+  const session = await requireRole(role);
+  if (session.hotel && !isOn(session.hotel, feature)) {
+    redirect(`${ROLE_HOME[role]}?off=${feature}`);
+  }
+  return session;
 }
