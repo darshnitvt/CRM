@@ -13,9 +13,10 @@ export async function updateSession(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
   const needsRole = roleForPath(pathname);
-  // "/" only exists to send a signed-in user to their dashboard, so it needs a
-  // session too.
-  const needsSession = needsRole !== null || pathname === "/";
+  // "/" is the public landing page for a visitor with no session, and sends a
+  // signed-in user on to their dashboard. Either way it must reach the page,
+  // so it is the one path outside a role that needs no session.
+  const needsSession = needsRole !== null;
 
   // Without configuration nobody can be signed in, so a dashboard request is
   // turned away here. Doing it in the proxy keeps the answer a real redirect

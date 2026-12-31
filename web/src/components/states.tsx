@@ -3,7 +3,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 export function LoadingState({ label = "Loading" }: { label?: string }) {
   return (
-    <div className="flex items-center gap-2 py-10 text-sm text-[var(--muted-foreground)]">
+    <div className="flex items-center gap-2 py-10 text-sm text-[var(--text-muted)]">
       <Loader2 className="size-4 animate-spin" aria-hidden />
       {label}
     </div>
@@ -12,12 +12,10 @@ export function LoadingState({ label = "Loading" }: { label?: string }) {
 
 export function EmptyState({ title, detail }: { title: string; detail?: string }) {
   return (
-    <div className="flex flex-col items-center gap-2 rounded-xl border bg-[var(--card)] py-12 text-center">
-      <Inbox className="size-6 text-[var(--muted-foreground)]" aria-hidden />
-      <p className="font-medium">{title}</p>
-      {detail ? (
-        <p className="max-w-sm text-sm text-[var(--muted-foreground)]">{detail}</p>
-      ) : null}
+    <div className="flex flex-col items-center gap-2 rounded-[28px] border border-[var(--line)] bg-[var(--surface)] px-6 py-12 text-center">
+      <Inbox className="size-6 text-[var(--text-muted)]" aria-hidden />
+      <p className="font-semibold">{title}</p>
+      {detail ? <p className="max-w-sm text-sm text-[var(--text-muted)]">{detail}</p> : null}
     </div>
   );
 }

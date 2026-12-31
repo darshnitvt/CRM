@@ -5,15 +5,15 @@ import {
   Coins,
   Fingerprint,
   Gauge,
+  FileBarChart,
+  PieChart,
   History,
-  LifeBuoy,
   PlugZap,
   Smartphone,
   Users,
   type LucideIcon,
 } from "lucide-react";
 import type { UserRole } from "./roles";
-import type { Feature } from "./features";
 
 export type NavItem = {
   href: string;
@@ -24,61 +24,45 @@ export type NavItem = {
   /** What the screen will do, from sections 2.2 to 2.4. */
   summary: string;
   /**
-   * For a hotel screen: the switch that decides whether this hotel sees it.
-   * Without one, the screen is always shown.
+   * The small heading this item sits under in the menu. The first item has
+   * none: the design puts Dashboard on its own, above the first group.
    */
-  feature?: Feature;
+  group?: string;
 };
+
+/** The menu headings, in the order the design shows them. */
+export const NAV_GROUPS = {
+  people: "People and devices",
+  money: "Hours and money",
+  results: "Results",
+} as const;
 
 export const NAV: Record<UserRole, NavItem[]> = {
   super_admin: [
     { href: "/admin", label: "Dashboard", icon: Gauge, stage: 1,
-      summary: "Hotels, employees to approve, hours, amounts, open tickets and upload errors." },
+      summary: "Hotels, employees to approve, hours, amounts and upload errors." },
     { href: "/admin/hotels", label: "Hotels", icon: Building2, stage: 2,
-      summary: "Add and manage hotels: owner details, address, joining date, currency and hourly rate." },
+      summary: "Add and manage hotels: owner details, address, joining date, currency and hourly rate.", group: NAV_GROUPS.people },
     { href: "/admin/employees", label: "Employees", icon: Users, stage: 2,
-      summary: "Approve employees added by hotels. Set an employee's own hourly rate if needed." },
+      summary: "Approve employees added by hotels. Set an employee's own hourly rate if needed.", group: NAV_GROUPS.people },
     { href: "/admin/devices", label: "Devices", icon: Smartphone, stage: 2,
-      summary: "Add devices for a hotel and assign them to employees." },
+      summary: "Add devices for a hotel and assign them to employees.", group: NAV_GROUPS.people },
     { href: "/admin/hours", label: "Hours", icon: Clock, stage: 3,
-      summary: "Receive hours by API, upload or typing. Edit until the month is locked. See the error list." },
+      summary: "Receive hours by API, upload or typing. Edit until the month is locked. See the error list.", group: NAV_GROUPS.money },
     { href: "/admin/amounts", label: "Amounts", icon: Coins, stage: 3,
-      summary: "Daily and monthly amounts for every hotel. Lock a month to make it final, or unlock to correct it." },
+      summary: "Every hotel listed for any period, searchable. Edit approved hours and the amount follows. Lock a month to make it final.", group: NAV_GROUPS.money },
+    { href: "/admin/finance", label: "Financial analysis", icon: PieChart, stage: 5,
+      summary: "Analytics for the whole system: money and hours, as charts, a pie, and tables. Any period, exported as CSV or PDF.", group: NAV_GROUPS.money },
     { href: "/admin/performance", label: "Performance", icon: CalendarClock, stage: 5,
-      summary: "Compare hotels by total hours, approved hours, approval rate and monthly amount." },
-    { href: "/admin/tickets", label: "Tickets", icon: LifeBuoy, stage: 4,
-      summary: "Handle all tickets, set priority, and forward a ticket to Niyojan with a safe note." },
+      summary: "Compare hotels by total hours, approved hours, approval rate and monthly amount.", group: NAV_GROUPS.results },
+    { href: "/admin/reports", label: "Reports", icon: FileBarChart, stage: 5,
+      summary: "Hours by hotel, and the ID-only report for Niyojan. CSV or PDF, by day, week, month, year or custom dates.", group: NAV_GROUPS.results },
     { href: "/admin/history", label: "History", icon: History, stage: 5,
-      summary: "Every change with date, time and user." },
+      summary: "Every change with date, time and user.", group: NAV_GROUPS.results },
     { href: "/admin/connection", label: "Minute app", icon: PlugZap, stage: 6,
-      summary: "How hours reach the CRM, and what is still to confirm with the Minute app." },
-  ],
-  hotel_admin: [
-    { href: "/hotel", label: "Dashboard", icon: Gauge, stage: 1,
-      summary: "Employees, total and approved hours, daily and monthly amounts, performance and open tickets." },
-    { href: "/hotel/employees", label: "Employees", icon: Users, stage: 2,
-      summary: "Add and edit your employees. New employees wait for Super Admin approval." },
-    { href: "/hotel/hours", label: "Hours", icon: Clock, stage: 3,
-      summary: "View your employees' total and approved hours.", feature: "hours" },
-    { href: "/hotel/amounts", label: "Amounts", icon: Coins, stage: 3,
-      summary: "Daily amounts, the running monthly estimate and the final monthly amount.", feature: "amounts" },
-    { href: "/hotel/performance", label: "Performance", icon: CalendarClock, stage: 5,
-      summary: "Your total hours, approved hours, approval rate and 6-month trend.", feature: "performance" },
-    { href: "/hotel/tickets", label: "Tickets", icon: LifeBuoy, stage: 4,
-      summary: "Raise a query, follow its status and reply to the Super Admin.", feature: "tickets" },
-    { href: "/hotel/history", label: "History", icon: History, stage: 5,
-      summary: "Your past months and your own changes.", feature: "history" },
-  ],
-  niyojan: [
-    { href: "/niyojan", label: "Dashboard", icon: Gauge, stage: 1,
-      summary: "Total and approved hours by Hotel ID, and open tickets." },
-    { href: "/niyojan/hours", label: "Hours", icon: Clock, stage: 4,
-      summary: "Total and approved hours by Hotel ID, Employee ID or Device ID. No names and no amounts." },
-    { href: "/niyojan/ids", label: "IDs", icon: Fingerprint, stage: 4,
-      summary: "The list of active Hotel, Employee and Device IDs." },
-    { href: "/niyojan/tickets", label: "Tickets", icon: LifeBuoy, stage: 4,
-      summary: "Raise tickets using CRM IDs, and reply to tickets forwarded by the Super Admin." },
-  ],
+      summary: "How hours reach the CRM, and what is still to confirm with the Minute app.", group: NAV_GROUPS.results },
+  ]
+
 };
 
 export function navItem(role: UserRole, href: string): NavItem | undefined {

@@ -6,6 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { isoDate } from "@/lib/format";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -69,7 +70,7 @@ export function RecordingDialog({
       hotel_id: existing?.hotel_id ?? "",
       employee_id: existing?.employee_id ?? "",
       device_id: existing?.device_id ?? "",
-      work_date: existing?.work_date ?? new Date().toISOString().slice(0, 10),
+      work_date: existing?.work_date ?? isoDate(),
       total_hours: existing ? existing.total_minutes / 60 : 0,
       approved_hours:
         existing?.approved_minutes == null ? "" : existing.approved_minutes / 60,
@@ -147,6 +148,7 @@ export function RecordingDialog({
       onClose={onClose}
       title={existing ? "Edit hours" : "Add hours"}
       description="Enter time in hours. It is stored in minutes, so nothing is lost to rounding."
+      className="rounded-[28px] max-h-[calc(100dvh-2rem)] overflow-y-auto"
     >
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
         {error ? (
@@ -166,7 +168,7 @@ export function RecordingDialog({
             ))}
           </Select>
           {errors.hotel_id ? (
-            <p className="text-xs text-[var(--destructive)]">{errors.hotel_id.message}</p>
+            <p className="text-[13px] text-[var(--red-dark)]">{errors.hotel_id.message}</p>
           ) : null}
         </div>
 
@@ -182,7 +184,7 @@ export function RecordingDialog({
               ))}
             </Select>
             {errors.employee_id ? (
-              <p className="text-xs text-[var(--destructive)]">{errors.employee_id.message}</p>
+              <p className="text-[13px] text-[var(--red-dark)]">{errors.employee_id.message}</p>
             ) : null}
           </div>
 
@@ -203,7 +205,7 @@ export function RecordingDialog({
           <Label htmlFor="work_date">Day of the work</Label>
           <Input id="work_date" type="date" {...register("work_date")} />
           {errors.work_date ? (
-            <p className="text-xs text-[var(--destructive)]">{errors.work_date.message}</p>
+            <p className="text-[13px] text-[var(--red-dark)]">{errors.work_date.message}</p>
           ) : null}
         </div>
 
@@ -212,7 +214,7 @@ export function RecordingDialog({
             <Label htmlFor="total_hours">Hours recorded</Label>
             <Input id="total_hours" type="number" step="0.25" min="0" {...register("total_hours")} />
             {errors.total_hours ? (
-              <p className="text-xs text-[var(--destructive)]">{errors.total_hours.message}</p>
+              <p className="text-[13px] text-[var(--red-dark)]">{errors.total_hours.message}</p>
             ) : null}
           </div>
           <div className="space-y-1.5">
@@ -226,7 +228,7 @@ export function RecordingDialog({
               {...register("approved_hours")}
             />
             {errors.approved_hours ? (
-              <p className="text-xs text-[var(--destructive)]">
+              <p className="text-[13px] text-[var(--red-dark)]">
                 {String(errors.approved_hours.message)}
               </p>
             ) : null}
@@ -236,10 +238,14 @@ export function RecordingDialog({
         <div className="space-y-1.5">
           <Label htmlFor="notes">Internal note</Label>
           <Textarea id="notes" rows={2} {...register("notes")} />
-          <p className="text-xs text-[var(--muted-foreground)]">Never shown to Niyojan.</p>
+          <p className="text-[13px] text-[var(--text-muted)]">Never shown to Niyojan.</p>
         </div>
 
-        <div className="flex justify-end gap-2">
+        <p className="text-[13px] text-[var(--text-muted)]">
+          Approved hours can never be more than recorded hours.
+        </p>
+
+        <div className="flex flex-wrap justify-end gap-2.5 max-[621px]:[&>*]:flex-1">
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>

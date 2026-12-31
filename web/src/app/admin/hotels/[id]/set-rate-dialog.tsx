@@ -4,9 +4,11 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Loader2 } from "lucide-react";
+import { Check, Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { isoDate } from "@/lib/format";
 import { rpc } from "@/lib/api/rpc";
+import { cn } from "@/lib/utils";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,13 +31,16 @@ export function SetRateDialog({
   hotelId,
   employeeId = null,
   label,
-  trigger,
+  full = false,
+  variant = "outline",
   onDone,
 }: {
   hotelId: string;
   employeeId?: string | null;
   label: string;
-  trigger?: React.ReactNode;
+  /** Fill the width of its panel, as the design's in-panel save button does. */
+  full?: boolean;
+  variant?: "default" | "outline";
   onDone: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -48,7 +53,7 @@ export function SetRateDialog({
     formState: { errors, isSubmitting },
   } = useForm<Input, unknown, Values>({
     resolver: zodResolver(schema),
-    defaultValues: { hourly_rate: 0, effective_from: new Date().toISOString().slice(0, 10) },
+    defaultValues: { hourly_rate: 0, effective_from: isoDate() },
   });
 
   async function onSubmit(values: Values) {
@@ -70,24 +75,28 @@ export function SetRateDialog({
 
   return (
     <>
-      <span onClick={() => setOpen(true)}>
-        {trigger ?? (
-          <Button variant="outline" size="sm">
-            {label}
-          </Button>
-        )}
-      </span>
+      <Button
+        type="button"
+        variant={variant}
+        size={full ? "default" : "sm"}
+        className={cn(full && "w-full")}
+        onClick={() => setOpen(true)}
+      >
+        {label}
+      </Button>
 
       <Dialog open={open} onClose={() => setOpen(false)} title={label}>
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-3.5" noValidate>
           {error ? (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}
 
-          <div className="space-y-1.5">
-            <Label htmlFor="hourly_rate">Rate for one approved hour</Label>
+          <div>
+            <Label htmlFor="hourly_rate" className="mb-1">
+              Rate per hour
+            </Label>
             <Input
               id="hourly_rate"
               type="number"
@@ -97,29 +106,38 @@ export function SetRateDialog({
               {...register("hourly_rate")}
             />
             {errors.hourly_rate ? (
-              <p className="text-xs text-[var(--destructive)]">{errors.hourly_rate.message}</p>
+              <p className="mt-1 text-[13px] font-semibold text-[var(--red-dark)]">
+                {errors.hourly_rate.message}
+              </p>
             ) : null}
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="effective_from">Applies from</Label>
+          <div>
+            <Label htmlFor="effective_from" className="mb-1">
+              From
+            </Label>
             <Input
               id="effective_from"
               type="date"
               aria-invalid={!!errors.effective_from}
               {...register("effective_from")}
             />
-            <p className="text-xs text-[var(--muted-foreground)]">
+            <p className="mt-1 text-[14px] text-[var(--text-muted)]">
               The rate cannot start inside a month that is already locked.
             </p>
           </div>
 
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+          <div className="flex flex-wrap justify-end gap-2.5">
+            <Button
+              type="button"
+              variant="outline"
+              className="max-[621px]:w-full"
+              onClick={() => setOpen(false)}
+            >
               Cancel
             </Button>
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? <Loader2 className="animate-spin" /> : null}
+            <Button type="submit" disabled={isSubmitting} className="max-[621px]:w-full">
+              {isSubmitting ? <Loader2 className="animate-spin" /> : <Check aria-hidden />}
               Save rate
             </Button>
           </div>

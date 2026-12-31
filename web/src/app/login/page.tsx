@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { LoginForm } from "./login-form";
+import { LoginArt } from "@/components/login-art";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { DENIAL_MESSAGE, type DenialReason } from "@/lib/access";
 import { isSupabaseConfigured } from "@/lib/env";
@@ -8,7 +9,7 @@ import { isSupabaseConfigured } from "@/lib/env";
 export const instant = false;
 
 
-export const metadata: Metadata = { title: "Sign in - TVT-CRM" };
+export const metadata: Metadata = { title: "Log in - TVT-CRM" };
 
 export default async function LoginPage({
   searchParams,
@@ -24,18 +25,14 @@ export default async function LoginPage({
   // Only ever follow an in-app path, never an absolute URL from the query string.
   const next = params.next?.startsWith("/") && !params.next.startsWith("//") ? params.next : undefined;
 
-  return (
-    <main className="flex min-h-screen items-center justify-center bg-[var(--secondary)] px-4 py-10">
-      <div className="w-full max-w-sm">
-        <div className="mb-7 text-center">
-          <h1 className="text-xl font-semibold tracking-tight">TVT-CRM</h1>
-          <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-            Sign in to open your dashboard.
-          </p>
-        </div>
-
+  // Anything the page has to say before a word is typed. It sits inside the
+  // clock with the form, which is the only place on this page that can hold
+  // text, and keeps the wording the app already used.
+  const notice =
+    !isSupabaseConfigured() || denied ? (
+      <div className="grid gap-3">
         {!isSupabaseConfigured() ? (
-          <Alert variant="destructive" className="mb-5">
+          <Alert variant="destructive">
             <AlertTitle>Supabase is not connected</AlertTitle>
             <AlertDescription>
               Copy <code>.env.local.example</code> to <code>.env.local</code> and fill in
@@ -45,20 +42,24 @@ export default async function LoginPage({
         ) : null}
 
         {denied ? (
-          <Alert variant="warning" className="mb-5">
+          <Alert variant="warning">
             <AlertTitle>{denied.title}</AlertTitle>
             <AlertDescription>{denied.detail}</AlertDescription>
           </Alert>
         ) : null}
-
-        <div className="rounded-xl border bg-[var(--card)] p-6 shadow-sm">
-          <LoginForm next={next} />
-        </div>
-
-        <p className="mt-5 text-center text-xs text-[var(--muted-foreground)]">
-          Logins are issued by the Super Admin. There is no public sign-up.
-        </p>
       </div>
+    ) : null;
+
+  return (
+    <main
+      className={[
+        "relative grid min-h-screen place-items-center overflow-hidden bg-[var(--black)]",
+        "max-[1000px]:min-h-[1000px]",
+        "max-[621px]:box-border max-[621px]:min-h-[max(100vh,230.7vw)] max-[621px]:pt-[42vw]",
+      ].join(" ")}
+    >
+      <LoginArt />
+      <LoginForm next={next} notice={notice} />
     </main>
   );
 }

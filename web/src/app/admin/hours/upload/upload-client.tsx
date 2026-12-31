@@ -6,11 +6,12 @@ import { createClient } from "@/lib/supabase/client";
 import { rpc } from "@/lib/api/rpc";
 import { parseFiles, type ParsedFile } from "@/lib/import/parse";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/status-badge";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { hours } from "@/lib/format";
 
 type Phase = "pick" | "checking" | "preview" | "saving" | "done";
@@ -26,6 +27,27 @@ type SaveResult = {
 
 /** Files already loaded in full cannot be loaded again (rule 5.3). */
 type Checked = ParsedFile & { duplicate: boolean };
+
+/* The same stacking the Hours table uses: see hours-client.tsx. */
+const STACK = [
+  "max-[1121px]:[&_th]:px-1.5 max-[1121px]:[&_td]:px-1.5",
+  "max-[1121px]:[&_th]:text-[13px] max-[1121px]:[&_td]:text-[13px]",
+  "max-[621px]:[&_thead]:absolute max-[621px]:[&_thead]:[clip-path:inset(50%)]",
+  "max-[621px]:[&_tr]:grid max-[621px]:[&_tr]:grid-cols-3 max-[621px]:[&_tr]:gap-2.5",
+  "max-[621px]:[&_tr]:border-t max-[621px]:[&_tr]:border-[var(--line-table)]",
+  "max-[621px]:[&_tr]:px-4 max-[621px]:[&_tr]:py-3.5",
+  "max-[621px]:[&_td]:border-0 max-[621px]:[&_td]:p-0! max-[621px]:[&_td]:text-left",
+  "max-[621px]:[&_th]:border-0 max-[621px]:[&_th]:p-0! max-[621px]:[&_th]:text-left",
+  "max-[621px]:[&_tbody_th]:col-span-full",
+].join(" ");
+
+const L = [
+  "max-[621px]:before:block max-[621px]:before:content-[attr(data-l)]",
+  "max-[621px]:before:text-[13px] max-[621px]:before:font-normal",
+  "max-[621px]:before:text-[var(--text-muted)]",
+].join(" ");
+
+const ROWH = "border-t border-[var(--line-table)] py-3 text-sm font-semibold text-[var(--black)]";
 
 export function UploadClient() {
   const fileInput = useRef<HTMLInputElement>(null);
@@ -195,7 +217,7 @@ export function UploadClient() {
   );
 
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col gap-[22px]">
       {error ? (
         <Alert variant="destructive">
           <AlertTitle>The upload could not be completed</AlertTitle>
@@ -204,102 +226,134 @@ export function UploadClient() {
       ) : null}
 
       {phase === "done" && result ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Upload finished</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-4">
-              <Figure label="Rows saved" value={result.saved} tone="success" />
-              <Figure label="Rows not saved" value={result.failed} tone={result.failed ? "warning" : undefined} />
-              <Figure label="Files skipped" value={result.skipped} />
-              <Figure label="Files already loaded" value={result.duplicates} />
-            </div>
-            <div className="flex gap-2">
-              <Button onClick={reset}>Upload more</Button>
-              <Button variant="outline" onClick={() => (window.location.href = "/admin/hours")}>
-                See the hours
-              </Button>
-            </div>
-          </CardContent>
+        <Card className="p-[22px]">
+          <CardTitle>Upload finished</CardTitle>
+          <div className="mt-4 grid grid-cols-4 gap-3.5 max-[901px]:grid-cols-2 max-[621px]:gap-2.5">
+            <Tile dark label="Rows saved" value={result.saved} note="Now in the hours list" />
+            <Tile
+              label="Rows not saved"
+              value={result.failed}
+              note={result.failed ? "Each one has a reason" : "Nothing was refused"}
+            />
+            <Tile label="Files skipped" value={result.skipped} note="Not a CSV or Excel file" />
+            <Tile
+              label="Files already loaded"
+              value={result.duplicates}
+              note="The same file cannot load twice"
+            />
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2.5 max-[621px]:[&>*]:flex-1">
+            <Button onClick={reset}>
+              <Upload />
+              Upload more
+            </Button>
+            <Button variant="outline" onClick={() => (window.location.href = "/admin/hours")}>
+              See the hours
+            </Button>
+          </div>
         </Card>
       ) : null}
 
       {phase === "pick" || phase === "checking" ? (
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex flex-col items-start gap-4">
-              <p className="text-sm text-[var(--muted-foreground)]">
-                Accepted: CSV and Excel. The upload is for hours, not videos. Any other file in a
-                folder is marked as skipped. Each file is checksummed, so the same file cannot be
-                loaded twice.
+        <>
+          {/* The design's .upload-panel: the one red panel on the screen. */}
+          <Card
+            className="on-dark flex flex-wrap items-center gap-x-5 gap-y-4 border-[var(--red)] bg-[var(--red)] p-[22px] text-[var(--surface)]"
+          >
+            <span
+              aria-hidden
+              className="grid size-[58px] flex-none place-items-center rounded-[18px] bg-[var(--surface)] text-[var(--red)]"
+            >
+              <Upload className="size-6" />
+            </span>
+            <div className="min-w-[200px] flex-1">
+              <CardTitle>Hours, as a file or a folder</CardTitle>
+              <p className="mt-1">
+                CSV and Excel. Anything else in a folder is marked as skipped, and every file is
+                checksummed so the same one cannot be loaded twice.
               </p>
-
-              <div className="flex flex-wrap gap-2">
-                <input
-                  ref={fileInput}
-                  type="file"
-                  multiple
-                  accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls"
-                  className="hidden"
-                  onChange={(e) => onPicked(e.target.files, "file")}
-                />
-                <input
-                  ref={folderInput}
-                  type="file"
-                  multiple
-                  // Non-standard folder picker, supported in Chrome and Edge.
-                  {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
-                  className="hidden"
-                  onChange={(e) => onPicked(e.target.files, "folder")}
-                />
-
-                <Button onClick={() => fileInput.current?.click()} disabled={phase === "checking"}>
-                  {phase === "checking" ? <Loader2 className="animate-spin" /> : <Upload />}
-                  Choose files
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => folderInput.current?.click()}
-                  disabled={phase === "checking"}
-                >
-                  <FolderOpen />
-                  Choose a folder
-                </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    window.location.href = "/hours_upload_template.csv";
-                  }}
-                >
-                  <Download />
-                  Template
-                </Button>
-              </div>
-
-              <div className="text-xs text-[var(--muted-foreground)]">
-                Columns: <code>employee</code>, <code>work_date</code>,{" "}
-                <code>total_hours</code> or <code>total_minutes</code>,{" "}
-                <code>approved_hours</code> or <code>approved_minutes</code>,{" "}
-                <code>device_code</code>, <code>recording_id</code>.
-              </div>
             </div>
-          </CardContent>
-        </Card>
+
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls"
+              className="hidden"
+              onChange={(e) => onPicked(e.target.files, "file")}
+            />
+            <input
+              ref={folderInput}
+              type="file"
+              multiple
+              // Non-standard folder picker, supported in Chrome and Edge.
+              {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
+              className="hidden"
+              onChange={(e) => onPicked(e.target.files, "folder")}
+            />
+
+            <div className="flex flex-wrap gap-2.5 max-[621px]:w-full max-[621px]:[&>*]:flex-1">
+              <Button
+                className="border-[var(--black)] bg-[var(--black)] text-[var(--surface)] hover:border-[var(--sidebar)] hover:bg-[var(--sidebar)]"
+                onClick={() => fileInput.current?.click()}
+                disabled={phase === "checking"}
+              >
+                {phase === "checking" ? <Loader2 className="animate-spin" /> : <Upload />}
+                Choose files
+              </Button>
+              <Button
+                className="border-[var(--surface)] bg-[var(--surface)] text-[var(--black)] hover:border-[var(--sidebar)] hover:bg-[var(--sidebar)] hover:text-[var(--surface)]"
+                onClick={() => folderInput.current?.click()}
+                disabled={phase === "checking"}
+              >
+                <FolderOpen />
+                Choose a folder
+              </Button>
+              <Button
+                className="border-[var(--surface)] bg-[var(--surface)] text-[var(--black)] hover:border-[var(--sidebar)] hover:bg-[var(--sidebar)] hover:text-[var(--surface)]"
+                onClick={() => {
+                  window.location.href = "/hours_upload_template.csv";
+                }}
+              >
+                <Download />
+                Template
+              </Button>
+            </div>
+          </Card>
+
+          <Card tone="grey" className="p-[22px]">
+            <CardTitle>What a row needs</CardTitle>
+            <p className="mt-3 text-[var(--text-soft)]">
+              <code className="font-mono text-[13px]">employee</code>,{" "}
+              <code className="font-mono text-[13px]">work_date</code>,{" "}
+              <code className="font-mono text-[13px]">total_hours</code> or{" "}
+              <code className="font-mono text-[13px]">total_minutes</code>,{" "}
+              <code className="font-mono text-[13px]">approved_hours</code> or{" "}
+              <code className="font-mono text-[13px]">approved_minutes</code>,{" "}
+              <code className="font-mono text-[13px]">device_code</code>,{" "}
+              <code className="font-mono text-[13px]">recording_id</code>.
+            </p>
+            <p className="mt-3 text-sm text-[var(--text-soft)]">
+              Approved hours can never be more than recorded hours, and a locked month takes no
+              rows at all.
+            </p>
+          </Card>
+        </>
       ) : null}
 
       {phase === "preview" || phase === "saving" ? (
         <>
-          <Card>
-            <CardHeader className="flex-row items-center justify-between gap-4">
+          <Card className="overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-6 pt-[22px] pb-3 max-[621px]:px-4">
               <div>
-                <CardTitle className="text-base">Check before saving</CardTitle>
-                <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-                  {totals.rows} row{totals.rows === 1 ? "" : "s"} ready ({hours(totals.minutes)} hours
-                  recorded){totals.errors > 0 ? `, ${totals.errors} will not be saved` : ""}.
+                <CardTitle>Check before saving</CardTitle>
+                <p className="mt-1 text-[13px] text-[var(--text-muted)]">
+                  {totals.rows} row{totals.rows === 1 ? "" : "s"} ready ({hours(totals.minutes)}{" "}
+                  hours recorded)
+                  {totals.errors > 0 ? `, ${totals.errors} will not be saved` : ""}.
                 </p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2.5 max-[621px]:w-full max-[621px]:[&>*]:flex-1">
                 <Button variant="outline" onClick={reset} disabled={phase === "saving"}>
                   Start again
                 </Button>
@@ -308,88 +362,100 @@ export function UploadClient() {
                   Save {totals.rows} row{totals.rows === 1 ? "" : "s"}
                 </Button>
               </div>
-            </CardHeader>
-            <CardContent>
-              <Table>
+            </div>
+
+            <Table className={STACK}>
+              <THead>
+                <TR>
+                  <TH className="text-left">File</TH>
+                  <TH>Rows ready</TH>
+                  <TH>Rows with a problem</TH>
+                  <TH>Result</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {files.map((f) => (
+                  <TR key={f.checksum + f.path}>
+                    <TH scope="row" className={ROWH}>
+                      <span className="flex items-center gap-2">
+                        <FileSpreadsheet
+                          className="size-4 shrink-0 text-[var(--text-muted)]"
+                          aria-hidden
+                        />
+                        <span className="break-all">{f.path}</span>
+                      </span>
+                    </TH>
+                    <TD data-l="Rows ready" className={L}>
+                      {f.duplicate ? "—" : f.rows.length}
+                    </TD>
+                    <TD data-l="Rows with a problem" className={L}>
+                      {f.duplicate ? "—" : f.errors.length}
+                    </TD>
+                    <TD data-l="Result" className={L}>
+                      {f.duplicate ? (
+                        <Badge variant="quiet">Already loaded</Badge>
+                      ) : (
+                        <>
+                          <StatusBadge value={f.status} />
+                          {f.skippedReason ? (
+                            <span className="mt-1 block text-[13px] text-[var(--text-muted)]">
+                              {f.skippedReason}
+                            </span>
+                          ) : null}
+                        </>
+                      )}
+                    </TD>
+                  </TR>
+                ))}
+              </TBody>
+            </Table>
+          </Card>
+
+          {allErrors.length > 0 ? (
+            <Card tone="attention" className="overflow-hidden">
+              <div className="px-6 pt-[22px] pb-3 max-[621px]:px-4">
+                <CardTitle>Rows that will not be saved ({allErrors.length})</CardTitle>
+                <p className="mt-1 text-[13px] text-[var(--text-soft)]">
+                  The rest of the rows are still saved. Each of these is kept in the error list with
+                  its reason.
+                </p>
+              </div>
+              <Table
+                className={cn(STACK, "[&_td]:border-[var(--red-soft-line)]")}
+              >
                 <THead>
                   <TR>
-                    <TH>File</TH>
-                    <TH>Rows ready</TH>
-                    <TH>Rows with a problem</TH>
-                    <TH>Result</TH>
+                    <TH className="text-left">File</TH>
+                    <TH>Line</TH>
+                    <TH className="text-left">Reason</TH>
                   </TR>
                 </THead>
                 <TBody>
-                  {files.map((f) => (
-                    <TR key={f.checksum + f.path}>
-                      <TD>
-                        <span className="flex items-center gap-2">
-                          <FileSpreadsheet
-                            className="size-4 shrink-0 text-[var(--muted-foreground)]"
-                            aria-hidden
-                          />
-                          <span className="break-all text-xs">{f.path}</span>
-                        </span>
+                  {allErrors.slice(0, 100).map((e, i) => (
+                    <TR key={i} className="[&:hover>*]:bg-transparent">
+                      <TH
+                        scope="row"
+                        className="border-t border-[var(--red-soft-line)] py-3 text-sm font-semibold break-all text-[var(--black)]"
+                      >
+                        {e.path}
+                      </TH>
+                      <TD data-l="Line" className={L}>
+                        {e.line || "—"}
                       </TD>
-                      <TD className="tabular">{f.duplicate ? "—" : f.rows.length}</TD>
-                      <TD className="tabular">{f.duplicate ? "—" : f.errors.length}</TD>
-                      <TD>
-                        {f.duplicate ? (
-                          <Badge variant="outline">Already loaded</Badge>
-                        ) : (
-                          <>
-                            <StatusBadge value={f.status} />
-                            {f.skippedReason ? (
-                              <span className="mt-1 block text-xs text-[var(--muted-foreground)]">
-                                {f.skippedReason}
-                              </span>
-                            ) : null}
-                          </>
-                        )}
+                      <TD data-l="Reason" className={cn(L, "text-left max-[621px]:col-span-full")}>
+                        <span className="block min-w-[210px] font-semibold whitespace-normal text-[var(--red-dark)] max-[621px]:min-w-0">
+                          {e.reason}
+                        </span>
                       </TD>
                     </TR>
                   ))}
                 </TBody>
               </Table>
-            </CardContent>
-          </Card>
-
-          {allErrors.length > 0 ? (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">
-                  Rows that will not be saved ({allErrors.length})
-                </CardTitle>
-                <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-                  The rest of the rows are still saved. Each of these is kept in the error list
-                  with its reason.
+              {allErrors.length > 100 ? (
+                <p className="px-6 py-3.5 max-[621px]:px-4 text-[13px] text-[var(--text-soft)]">
+                  Showing the first 100.
                 </p>
-              </CardHeader>
-              <CardContent>
-                <Table>
-                  <THead>
-                    <TR>
-                      <TH>File</TH>
-                      <TH>Line</TH>
-                      <TH>Reason</TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {allErrors.slice(0, 100).map((e, i) => (
-                      <TR key={i}>
-                        <TD className="break-all text-xs">{e.path}</TD>
-                        <TD className="tabular">{e.line || "—"}</TD>
-                        <TD className="text-[var(--destructive)]">{e.reason}</TD>
-                      </TR>
-                    ))}
-                  </TBody>
-                </Table>
-                {allErrors.length > 100 ? (
-                  <p className="mt-3 text-xs text-[var(--muted-foreground)]">
-                    Showing the first 100.
-                  </p>
-                ) : null}
-              </CardContent>
+              ) : null}
             </Card>
           ) : null}
         </>
@@ -398,25 +464,33 @@ export function UploadClient() {
   );
 }
 
-function Figure({
+/** The design's .tiles: four figures, the first one on black. */
+function Tile({
   label,
   value,
-  tone,
+  note,
+  dark,
 }: {
   label: string;
   value: number;
-  tone?: "success" | "warning";
+  note?: string;
+  dark?: boolean;
 }) {
-  const color =
-    tone === "success"
-      ? "text-[var(--success)]"
-      : tone === "warning"
-        ? "text-[var(--warning-foreground)]"
-        : "";
+  const muted = dark ? "text-[var(--on-black-muted)]" : "text-[var(--text-muted)]";
   return (
-    <div className="rounded-lg border p-3">
-      <div className="text-xs text-[var(--muted-foreground)]">{label}</div>
-      <div className={`tabular mt-1 text-xl font-semibold ${color}`}>{value}</div>
+    <div
+      className={cn(
+        "rounded-[20px] border px-5 py-4 max-[621px]:px-3.5 max-[621px]:py-3.5",
+        dark
+          ? "border-[var(--black)] bg-[var(--black)] text-[var(--surface)]"
+          : "border-[var(--line)] bg-[var(--surface)]",
+      )}
+    >
+      <span className={cn("block text-[13px]", muted)}>{label}</span>
+      <span className="tabular block font-display text-[28px] leading-[1.25] font-semibold tracking-[-0.02em] max-[621px]:text-[22px]">
+        {value}
+      </span>
+      {note ? <span className={cn("block text-[13px]", muted)}>{note}</span> : null}
     </div>
   );
 }

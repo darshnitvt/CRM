@@ -1,3 +1,17 @@
+/**
+ * The calendar date as the person sees it on their own clock, as YYYY-MM-DD.
+ *
+ * NOT toISOString(): that converts local midnight to UTC, so east of Greenwich
+ * every date slides back a day. That matters twice over here - a "December"
+ * report would run 30 Nov to 30 Dec, and a date read from a spreadsheet cell
+ * would file the hours against the wrong day.
+ */
+export function isoDate(d: Date = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate(),
+  ).padStart(2, "0")}`;
+}
+
 import { format, parseISO } from "date-fns";
 
 /**

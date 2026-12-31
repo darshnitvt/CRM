@@ -1,4 +1,3 @@
-import type { HotelFeatures } from "./features";
 import type { UserRole } from "./roles";
 
 /** Why a login was refused. Each one gets its own clear message on the login screen. */
@@ -7,8 +6,6 @@ export type DenialReason =
   | "no_profile"
   | "blocked"
   | "expired"
-  | "hotel_suspended"
-  | "hotel_missing"
   | "wrong_role";
 
 export const DENIAL_MESSAGE: Record<DenialReason, { title: string; detail: string }> = {
@@ -30,15 +27,6 @@ export const DENIAL_MESSAGE: Record<DenialReason, { title: string; detail: strin
     detail:
       "The access period for this demo account has passed. Ask the Super Admin for a new login.",
   },
-  hotel_suspended: {
-    title: "This hotel is not active",
-    detail:
-      "The hotel linked to this login is suspended or closed, so all of its logins are blocked.",
-  },
-  hotel_missing: {
-    title: "No hotel linked to this login",
-    detail: "This hotel login is not linked to a hotel. Ask the Super Admin to fix it.",
-  },
   wrong_role: {
     title: "You cannot open that dashboard",
     detail: "This login does not have access to that part of the CRM.",
@@ -49,18 +37,18 @@ export type AccessProfile = {
   id: string;
   role: UserRole;
   full_name: string;
-  hotel_id: string | null;
   is_demo: boolean;
   is_active: boolean;
   access_expires_at: string | null;
 };
 
+/** Kept so screens can still name a hotel; no longer tied to the login. */
 export type AccessHotel = {
   id: string;
   hotel_code: string;
   name: string;
   status: "active" | "suspended" | "closed";
-} & HotelFeatures;
+};
 
 export type AccessResult =
   | { ok: true; profile: AccessProfile; hotel: AccessHotel | null }
@@ -68,8 +56,9 @@ export type AccessResult =
 
 /**
  * The single place that decides whether a profile may use the CRM.
- * Mirrors the rules in section 2 and section 11 of the Final Documentation:
- * blocked logins, expired demo logins and suspended hotels are all refused.
+ * Mirrors the rules in section 2 and section 11 of the Final Documentation: a
+ * blocked login and an expired demo login are both refused. There is no hotel
+ * check any more, because no login belongs to a hotel.
  */
 export function evaluateAccess(
   profile: AccessProfile | null,
@@ -84,13 +73,6 @@ export function evaluateAccess(
     if (!Number.isNaN(expires.getTime()) && expires.getTime() <= now.getTime()) {
       return { ok: false, reason: "expired" };
     }
-  }
-
-  if (profile.role === "hotel_admin") {
-    if (!profile.hotel_id) return { ok: false, reason: "hotel_missing" };
-    // A hotel admin must be able to read its own hotel (RLS policy hotel_read_own).
-    if (!hotel) return { ok: false, reason: "hotel_missing" };
-    if (hotel.status !== "active") return { ok: false, reason: "hotel_suspended" };
   }
 
   return { ok: true, profile, hotel };

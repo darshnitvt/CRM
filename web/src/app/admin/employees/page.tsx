@@ -1,21 +1,17 @@
-import { PageHeader } from "@/components/page-header";
 import { EmployeesClient } from "./employees-client";
 
 export const instant = false;
 
+/*
+  The title, the count beside it and the Import button sit in one header row in
+  the design, and the count only exists once the employees have loaded, so the
+  header is rendered by the client part rather than here.
+*/
 export default async function EmployeesPage({
   searchParams,
 }: {
   searchParams: Promise<{ hotel?: string }>;
 }) {
   const { hotel } = await searchParams;
-  return (
-    <>
-      <PageHeader
-        title="Employees"
-        description="Approve employees added by hotels. Set an employee's own hourly rate if needed."
-      />
-      <EmployeesClient initialHotelId={hotel ?? ""} />
-    </>
-  );
+  return <EmployeesClient initialHotelId={hotel ?? ""} />;
 }

@@ -13,7 +13,7 @@ export default async function HoursPage({
     <>
       <PageHeader
         title="Hours"
-        description="Hours arrive by API, by upload, or typed here. They can be changed until the month is locked."
+        description="Everything that has arrived, with its source. It can be corrected until the month is locked."
       />
       <HoursClient initialHotelId={hotel ?? ""} />
     </>

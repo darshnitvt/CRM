@@ -1,51 +1,140 @@
 @import "tailwindcss";
 
 /*
-  TVT-CRM - design tokens.
-  Token names follow the shadcn/ui convention, so components copied in from
-  shadcn drop straight in without rewiring.
+  TVT-CRM theme.
+
+  Values come from tvt-crm-ui/design/css/tokens.css and from the LAST .theme
+  layer of design/css/app.css. That file has three .theme layers stacked on top
+  of each other; later rules win, so the final one is what actually produced the
+  screenshots in tvt-crm-ui/images. An earlier layer in the same file sets a
+  pale sidebar and a black primary button - that is an overridden draft, not the
+  design, and is deliberately not copied here.
+
+  Token names stay on the shadcn/ui convention so components/ui keeps working.
+  One name needed care, and the design's own map warns about it: the design
+  calls its grey TEXT colour --muted, while shadcn uses --muted for a
+  BACKGROUND. Here shadcn keeps --muted and the design's grey text is
+  --text-muted, so no single name means two different things.
+
+  Flat colours only. There is no green and no amber in this palette: a status is
+  carried by the words in its chip, never by hue alone.
 */
 :root {
-  --radius: 0.625rem;
+  /* ---------- the design's own names, so each value is written once ---------- */
+  --red: #df3139;
+  --red-hover: #b51f27;
+  --red-dark: #a3131c;
+  --link-hover: #7f0f16;
+  --red-soft: #fde6e4;
+  --red-soft-line: #f5c5c2;
+  --pink: #f2a3a4;
 
-  --background: oklch(0.985 0.002 265);
-  --foreground: oklch(0.21 0.02 265);
+  --black: #141212;
+  --on-black-muted: #cbc5c3;
 
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.21 0.02 265);
+  --sidebar: #2e2a29;
+  --sidebar-text: #e3dfdd;
+  --sidebar-hover: #443e3c;
+  --sidebar-label: #a8a19e;
 
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.21 0.02 265);
+  --ground: #f4f3f2;
+  --ground-grey: #ebebeb;
+  --ray-line: #d3cfcd;
+  --block-grey: #e3e0de;
+  --surface: #ffffff;
+  --surface-total: #f5f4f3;
+  --hour-lines-ground: #efedec;
+  --row-hover: #faf9f9;
 
-  --primary: oklch(0.47 0.15 264);
-  --primary-foreground: oklch(0.99 0.002 265);
+  --line: #dedad8;
+  --line-table: #e8e5e4;
+  --line-input: #c5bfbc;
 
-  --secondary: oklch(0.96 0.005 265);
-  --secondary-foreground: oklch(0.3 0.025 265);
+  --ink: #141212;
+  --text-muted: #625c5a;
+  --text-soft: #4a4442;
+  --text-quiet: #57504e;
 
-  --muted: oklch(0.96 0.005 265);
-  --muted-foreground: oklch(0.52 0.02 265);
+  /* Chips. Three looks only, each one flat, each one carrying its own words. */
+  --chip-normal: #e3dfdd;
+  --chip-normal-text: #2e2a29;
+  --chip-attention: #fcdcdb;
+  --chip-attention-text: #a3131c;
+  --chip-quiet: #e8e5e4;
+  --chip-quiet-text: #57504e;
+  --estimate: #f6a9a9;
+  --estimate-text: #3d0508;
+  --menu-badge: #ffffff;
+  --menu-badge-text: #a3131c;
 
-  --accent: oklch(0.95 0.015 264);
-  --accent-foreground: oklch(0.35 0.06 264);
+  /* Chart inks. line-1..6 are the hour and hotel lines, in this fixed order. */
+  --line-1: #df3139;
+  --line-2: #141212;
+  --line-3: #8c8583;
+  --line-4: #f2797c;
+  --line-5: #8e1219;
+  --line-6: #cbc5c3;
+  --chart-approved: #df3139;
+  --chart-weekend: #f2a3a4;
+  --chart-not-approved: #2e2a29;
+  --share-hotel: #df3139;
+  --share-tvt: #141212;
+  --share-partner: #f2a3a4;
 
-  --destructive: oklch(0.58 0.21 27);
-  --destructive-foreground: oklch(0.99 0.002 265);
+  /* ---------------------- the shadcn/ui names, mapped ---------------------- */
+  --radius: 0.75rem;
 
-  --success: oklch(0.6 0.13 155);
-  --success-foreground: oklch(0.99 0.002 265);
+  --background: var(--ground);
+  --foreground: var(--black);
 
-  --warning: oklch(0.72 0.15 75);
-  --warning-foreground: oklch(0.25 0.04 75);
+  --card: var(--surface);
+  --card-foreground: var(--black);
 
-  --border: oklch(0.91 0.006 265);
-  --input: oklch(0.91 0.006 265);
-  --ring: oklch(0.47 0.15 264);
+  --popover: var(--surface);
+  --popover-foreground: var(--black);
 
-  /* Role accents: the sidebar colour tells you which dashboard you are in. */
-  --role-admin: oklch(0.47 0.15 264);
-  --role-hotel: oklch(0.52 0.12 195);
-  --role-niyojan: oklch(0.52 0.13 310);
+  --primary: var(--red);
+  --primary-foreground: var(--surface);
+
+  --secondary: var(--ground-grey);
+  --secondary-foreground: var(--black);
+
+  /* shadcn's --muted is a surface. The grey text is --text-muted, above. */
+  --muted: var(--surface-total);
+  --muted-foreground: var(--text-muted);
+
+  --accent: var(--block-grey);
+  --accent-foreground: var(--black);
+
+  --destructive: var(--red-dark);
+  --destructive-foreground: var(--surface);
+
+  /*
+    No green and no amber exist in this design, so these two are not hues that
+    mean "good" and "careful" any more. They are kept only because a handful of
+    page files still write var(--success) and var(--warning) inline; stages 4 to
+    6 replace those call sites with the grey and pale-red panels the design uses,
+    and these two names go with them.
+  */
+  --success: var(--chip-normal-text);
+  --success-foreground: var(--surface);
+  --warning: var(--red-soft-line);
+  --warning-foreground: var(--red-dark);
+
+  --border: var(--line);
+  --input: var(--line-input);
+  --ring: var(--black);
+
+  /*
+    The login clock's own greys. They belong to that one drawing and to nothing
+    else, which is why they are not part of the palette above. They are named
+    here only so no literal colour is left in a component; the values are the
+    design's and must not be changed - restyling the clock is forbidden.
+  */
+  --clock-face: #faf9f8;
+  --clock-tick: #c9c4c1;
+  --clock-hour: #a9a3a0;
+  --clock-numeral: #756e6b;
 }
 
 @theme inline {
@@ -73,27 +162,105 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  --color-role-admin: var(--role-admin);
-  --color-role-hotel: var(--role-hotel);
-  --color-role-niyojan: var(--role-niyojan);
+  --color-red: var(--red);
+  --color-black: var(--black);
+  --color-ground: var(--ground);
+  --color-surface: var(--surface);
+  --color-sidebar: var(--sidebar);
+
+  --font-display: var(--font-bricolage), sans-serif;
+  --font-sans: var(--font-jakarta), sans-serif;
+  --font-accent: var(--font-instrument), Georgia, serif;
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --radius-panel: 28px;
 }
 
-* {
-  border-color: var(--border);
+/*
+  These belong in the base layer. Tailwind v4 puts its utilities in @layer
+  utilities, and CSS outside any layer beats every layered rule whatever its
+  specificity - so an unlayered `a { color: ... }` here was quietly overriding
+  text-[var(--sidebar-text)] on every link in the app, which is why the sidebar
+  menu came out red. The same trap applies to the input font-size rule below.
+*/
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-jakarta), sans-serif;
+    /* Body text is 15px at 1.45, as the design sets on .shell. */
+    font-size: 15px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /*
+    Page and panel titles. Bricolage at 600, with the design's tracking. Sizes:
+    page title 28, panel title 18, body 15, table 14, labels 13.
+  */
+  h1,
+  h2,
+  h3,
+  .display {
+    font-family: var(--font-bricolage), sans-serif;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .display {
+    letter-spacing: -0.02em;
+  }
+
+  a {
+    color: var(--red-hover);
+    text-decoration: none;
+  }
+
+  a:hover {
+    color: var(--link-hover);
+  }
+
+  /*
+    One focus outline everywhere, black, 3px. On the sidebar and on red the same
+    outline is drawn in white instead, which .on-dark below switches on.
+  */
+  :focus-visible {
+    outline: 3px solid var(--black);
+    outline-offset: 2px;
+  }
+
+  .on-dark :focus-visible,
+  .on-dark:focus-visible {
+    outline-color: var(--surface);
+  }
+
+  /* Tabular figures everywhere hours and amounts are shown. */
+  .tabular,
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* An iPhone zooms the page in on any input whose text is under 16px. */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  -webkit-font-smoothing: antialiased;
-}
-
-/* Tabular figures everywhere hours and amounts are shown. */
-.tabular {
-  font-variant-numeric: tabular-nums;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

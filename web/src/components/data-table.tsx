@@ -54,11 +54,11 @@ export function DataTable<T>({
   const rows = table.getRowModel().rows;
 
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative max-w-xs flex-1">
           <Search
-            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted-foreground)]"
+            className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-[var(--text-muted)]"
             aria-hidden
           />
           <Input
@@ -66,13 +66,13 @@ export function DataTable<T>({
             onChange={(e) => setGlobalFilter(e.target.value)}
             placeholder={searchPlaceholder}
             aria-label={searchPlaceholder}
-            className="pl-9"
+            className="pl-10"
           />
         </div>
         {toolbar}
       </div>
 
-      <div className="rounded-xl border bg-[var(--card)]">
+      <div className="overflow-hidden rounded-[28px] border border-[var(--line)] bg-[var(--surface)]">
         <Table>
           <THead>
             {table.getHeaderGroups().map((hg) => (
@@ -86,7 +86,7 @@ export function DataTable<T>({
                         <button
                           type="button"
                           onClick={header.column.getToggleSortingHandler()}
-                          className="inline-flex items-center gap-1 hover:text-[var(--foreground)]"
+                          className="inline-flex items-center gap-1 hover:text-[var(--black)]"
                         >
                           {flexRender(header.column.columnDef.header, header.getContext())}
                           {dir === "asc" ? (
@@ -111,7 +111,7 @@ export function DataTable<T>({
               <TR>
                 <TD
                   colSpan={columns.length}
-                  className="py-10 text-center text-[var(--muted-foreground)]"
+                  className="py-10 text-center text-[var(--text-muted)]"
                 >
                   {empty}
                 </TD>
@@ -133,7 +133,7 @@ export function DataTable<T>({
 
       {table.getPageCount() > 1 ? (
         <div className="flex items-center justify-between gap-3 text-sm">
-          <span className="text-[var(--muted-foreground)]">
+          <span className="text-[var(--text-muted)]">
             Page {table.getState().pagination.pageIndex + 1} of {table.getPageCount()} &middot;{" "}
             {table.getFilteredRowModel().rows.length} rows
           </span>

@@ -1,16 +1,17 @@
 import Papa from "papaparse";
 import * as XLSX from "xlsx";
 import type { IngestRow } from "@/lib/api/rpc";
+import { isoDate } from "@/lib/format";
 
 /**
  * Reads the upload files described in section 5.
  *
  * Accepted columns (5.1):
- *   employee          EMP-0001-001, or the employee's login email   required
+ *   employee          TVT-SERY-EMP01, or the employee's login email  required
  *   work_date         2026-12-15                                    required
  *   total_hours or total_minutes                                    required
  *   approved_hours or approved_minutes                              needed before locking
- *   device_code       DEV-0001-01                                   optional
+ *   device_code       TVT-SERY-DEV01                                optional
  *   recording_id      ID from the Minute app                        optional
  *
  * A row without a recording_id is the total for that employee and day.
@@ -105,7 +106,9 @@ export function toISODate(value: unknown): string | null {
   if (value == null || value === "") return null;
 
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return value.toISOString().slice(0, 10);
+    // XLSX gives a local Date for a date cell. Read it on the local clock, or
+    // the hours get filed a day early everywhere east of Greenwich.
+    return isoDate(value);
   }
 
   const s = String(value).trim();
@@ -118,7 +121,7 @@ export function toISODate(value: unknown): string | null {
   }
 
   const parsed = new Date(s);
-  if (!Number.isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
+  if (!Number.isNaN(parsed.getTime())) return isoDate(parsed);
   return null;
 }
 

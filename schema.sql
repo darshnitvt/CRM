@@ -3,9 +3,15 @@
 -- Database schema for Supabase (PostgreSQL 15 or later)
 --
 -- Built from the Final Documentation, sections 7 and 8:
---   18 tables, 12 enum types, 23 functions, Row Level Security on all.
+--   17 tables, 8 enum types, 27 functions, Row Level Security on all.
 --
 -- The CRM pays the hotel for approved hours. The hotel is never charged.
+--
+-- Financial Analysis splits that one amount three ways - hotel, TVT and the
+-- referral partner - from two percentages held per hotel. See 'Module A2'.
+--
+-- One interface: the Super Admin. Hotels and Niyojan do not sign in. They are
+-- sent reports, and report_ids() is what keeps the Niyojan report free of names.
 --
 -- Run once in the Supabase SQL Editor on a new, empty project.
 -- =====================================================================
@@ -20,7 +26,9 @@ create schema if not exists private;
 -- =====================================================================
 -- 1. ENUM TYPES (section 7.9)
 -- =====================================================================
-create type public.user_role          as enum ('super_admin','hotel_admin','niyojan');
+-- One interface, one role. Hotels and Niyojan receive reports as files; they
+-- do not sign in, so there is nothing for another role to mean.
+create type public.user_role          as enum ('super_admin');
 create type public.hotel_status       as enum ('active','suspended','closed');
 create type public.employee_status    as enum ('pending','active','inactive');
 create type public.device_status      as enum ('available','assigned','faulty','retired');
@@ -28,10 +36,6 @@ create type public.recording_source   as enum ('api','upload','manual');
 create type public.import_source      as enum ('api','file','folder');
 create type public.import_status      as enum ('running','done','partial','failed','skipped');
 create type public.month_status       as enum ('open','locked');
-create type public.ticket_source      as enum ('hotel','niyojan','super_admin');
-create type public.ticket_status      as enum ('open','in_progress','waiting','resolved','closed');
-create type public.ticket_priority    as enum ('low','normal','high','urgent');
-create type public.message_visibility as enum ('internal','hotel','niyojan');
 
 -- =====================================================================
 -- 2. TABLES
@@ -51,8 +55,18 @@ insert into public.app_settings (id) values (true);
 create table public.hotels (
   id                uuid primary key default gen_random_uuid(),
   hotel_no          bigint generated always as identity unique,
-  hotel_code        text not null generated always as
-                      ('HTL-' || lpad(hotel_no::text, greatest(4, length(hotel_no::text)), '0')) stored unique,
+  -- The hotel's four letters, taken from its name: Seaside Residency -> SERY.
+  -- UNIQUE, and that is what keeps employee and device IDs unique too - the
+  -- sequence in TVT-SERY-EMP01 only counts within one hotel, so two hotels
+  -- sharing four letters would both produce TVT-SERY-EMP01.
+  hotel_slug        text not null unique check (hotel_slug ~ '^[A-Z0-9]{4}$'),
+  -- TVT-SERY-2501: the letters, the year the hotel registered, and its
+  -- sequence within that year. Filled in by private.hotel_before_write when it
+  -- is not given, and editable afterwards through public.set_hotel_code - an
+  -- ID that is wrong has to be correctable. Capitals, digits and hyphens only,
+  -- so it survives a CSV, a PDF, a file name and a URL unchanged.
+  hotel_code        text not null unique
+                      check (hotel_code ~ '^[A-Z0-9][A-Z0-9-]{1,18}[A-Z0-9]$'),
   name              text not null,
   phone             text,
   email             text,
@@ -65,13 +79,17 @@ create table public.hotels (
   currency          char(3) not null default 'USD' check (currency ~ '^[A-Z]{3}$'),
   login_email       text unique,
   status            public.hotel_status not null default 'active',
-  -- Which screens this hotel sees. The Super Admin turns them on and off from
-  -- the hotel's own page; Employees has no flag because hours need employees.
-  feature_hours       boolean not null default true,
-  feature_amounts     boolean not null default true,
-  feature_performance boolean not null default true,
-  feature_tickets     boolean not null default true,
-  feature_history     boolean not null default true,
+  -- How many people work here, and how many of them are on the Minute app.
+  -- The second number is what the device IDs have to cover.
+  employee_count    integer check (employee_count is null or employee_count >= 0),
+  minute_app_users  integer check (minute_app_users is null or minute_app_users >= 0),
+  constraint hotels_minute_users_ck check (
+    minute_app_users is null or employee_count is null
+    or minute_app_users <= employee_count),
+  -- What TVT charges on this hotel's amount, as a percentage. 0 until it is
+  -- set, and a 0 reports as a real zero rather than as a missing number.
+  tvt_fee_pct       numeric(5,2) not null default 0
+                      check (tvt_fee_pct >= 0 and tvt_fee_pct <= 100),
   last_employee_no  integer not null default 0,
   last_device_no    integer not null default 0,
   created_by        uuid,
@@ -82,16 +100,14 @@ create table public.hotels (
 -- profiles: login profile for every user. Extends auth.users.
 create table public.profiles (
   id                uuid primary key references auth.users(id) on delete cascade,
-  role              public.user_role not null,
-  hotel_id          uuid references public.hotels(id) on delete restrict,
+  role              public.user_role not null default 'super_admin',
   full_name         text not null,
   is_demo           boolean not null default false,
   access_expires_at timestamptz,
   is_active         boolean not null default true,
   created_by        uuid references public.profiles(id) on delete set null,
   created_at        timestamptz not null default now(),
-  updated_at        timestamptz not null default now(),
-  constraint profiles_role_hotel_ck check ((role = 'hotel_admin') = (hotel_id is not null))
+  updated_at        timestamptz not null default now()
 );
 alter table public.hotels add constraint hotels_created_by_fkey
   foreign key (created_by) references public.profiles(id) on delete set null;
@@ -108,6 +124,55 @@ create table public.hotel_owners (
   updated_at  timestamptz not null default now()
 );
 create unique index hotel_owners_one_primary on public.hotel_owners(hotel_id) where is_primary;
+
+-- ---------- Module A2: Referral partners and the money split ----------
+--
+-- HOW ONE HOTEL'S MONEY BECOMES THREE NUMBERS
+--
+--   hotel_amount       = approved_hours x hourly_rate     (the amount engine, as before)
+--   tvt_fee            = hotel_amount x hotels.tvt_fee_pct / 100
+--   partner_commission = hotel_amount x hotel_partners.commission_pct / 100
+--   tvt_net            = tvt_fee - partner_commission
+--
+-- Both percentages default to 0, so a hotel with no rates set reports its real
+-- hotel_amount and zero for the other two. Nothing is ever estimated or filled
+-- in: a number that has not been configured reads as zero, not as a guess.
+--
+-- The split model itself is still to be settled. When it is, financial_analysis()
+-- and financial_trend() are the ONLY two places that compute it - change the two
+-- expressions there and every figure, chart, table and export follows.
+
+create table public.referral_partners (
+  id            uuid primary key default gen_random_uuid(),
+  partner_no    bigint generated always as identity unique,
+  partner_code  text not null generated always as
+                  ('REF-' || lpad(partner_no::text, greatest(4, length(partner_no::text)), '0')) stored unique,
+  name          text not null,
+  contact_name  text,
+  email         text,
+  phone         text,
+  is_active     boolean not null default true,
+  notes         text,
+  created_by    uuid references public.profiles(id) on delete set null,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+
+-- One partner per hotel, with the percentage that partner earns on that hotel.
+-- hotel_id is unique rather than merely indexed: a hotel referred by two partners
+-- at once is not a thing this system can price, so it is not a thing it can
+-- record. (The surrogate id is there because the audit trigger reads one.)
+create table public.hotel_partners (
+  id              uuid primary key default gen_random_uuid(),
+  hotel_id        uuid not null unique references public.hotels(id) on delete cascade,
+  partner_id      uuid not null references public.referral_partners(id) on delete restrict,
+  commission_pct  numeric(5,2) not null default 0
+                    check (commission_pct >= 0 and commission_pct <= 100),
+  started_on      date not null default current_date,
+  created_by      uuid references public.profiles(id) on delete set null,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now()
+);
 
 -- ---------- Module B: Employees, devices and rates ----------
 
@@ -288,53 +353,6 @@ create table public.daily_amounts (
   unique (employee_id, work_date)
 );
 
--- ---------- Module E: Tickets ----------
-
-create table public.tickets (
-  id           uuid primary key default gen_random_uuid(),
-  ticket_no    bigint generated always as identity unique,
-  source       public.ticket_source not null,
-  raised_by    uuid references public.profiles(id) on delete set null,
-  hotel_id     uuid references public.hotels(id) on delete restrict,
-  employee_id  uuid,
-  device_id    uuid,
-  category     text not null default 'other'
-                 check (category in ('hours','ids','amounts','device','login','other')),
-  subject      text not null,
-  description  text not null,
-  priority     public.ticket_priority not null default 'normal',
-  status       public.ticket_status not null default 'open',
-  assigned_to  uuid references public.profiles(id) on delete set null,
-  resolved_at  timestamptz,
-  closed_at    timestamptz,
-  created_at   timestamptz not null default now(),
-  updated_at   timestamptz not null default now(),
-  foreign key (employee_id, hotel_id) references public.employees(id, hotel_id) on delete restrict,
-  foreign key (device_id, hotel_id)   references public.devices(id, hotel_id)   on delete restrict,
-  constraint tickets_hotel_ck check (
-    (source <> 'hotel' or hotel_id is not null)
-    and (hotel_id is not null or (employee_id is null and device_id is null)))
-);
-
--- ticket_forwards: no row means Niyojan cannot see the ticket.
-create table public.ticket_forwards (
-  id            uuid primary key default gen_random_uuid(),
-  ticket_id     uuid not null unique references public.tickets(id) on delete cascade,
-  note          text not null,
-  forwarded_by  uuid references public.profiles(id) on delete set null,
-  forwarded_at  timestamptz not null default now()
-);
-
-create table public.ticket_messages (
-  id           uuid primary key default gen_random_uuid(),
-  ticket_id    uuid not null references public.tickets(id) on delete cascade,
-  author_id    uuid references public.profiles(id) on delete set null,
-  author_role  public.user_role not null,
-  visibility   public.message_visibility not null,
-  body         text not null,
-  created_at   timestamptz not null default now()
-);
-
 -- ---------- Module F: History ----------
 
 create table public.audit_logs (
@@ -352,7 +370,6 @@ create table public.audit_logs (
 -- =====================================================================
 -- 3. INDEXES
 -- =====================================================================
-create index profiles_hotel_idx          on public.profiles(hotel_id);
 create index employees_hotel_idx         on public.employees(hotel_id, status);
 create index devices_hotel_idx           on public.devices(hotel_id);
 create index assignments_employee_idx    on public.device_assignments(employee_id);
@@ -368,9 +385,7 @@ create index import_errors_batch_idx     on public.import_errors(batch_id) where
 create index statements_hotel_idx        on public.monthly_statements(hotel_id, period_month desc);
 create index daily_amounts_statement_idx on public.daily_amounts(statement_id);
 create index daily_amounts_lookup_idx    on public.daily_amounts(hotel_id, work_date);
-create index tickets_status_idx          on public.tickets(status, created_at desc);
-create index tickets_hotel_idx           on public.tickets(hotel_id);
-create index ticket_messages_ticket_idx  on public.ticket_messages(ticket_id, created_at);
+create index hotel_partners_partner_idx on public.hotel_partners(partner_id);
 create index audit_logs_hotel_idx        on public.audit_logs(hotel_id, changed_at desc);
 create index audit_logs_table_idx        on public.audit_logs(table_name, changed_at desc);
 
@@ -385,15 +400,6 @@ language sql stable security definer set search_path = '' as $$
      and (access_expires_at is null or access_expires_at > now())
 $$;
 
-create function private.my_hotel() returns uuid
-language sql stable security definer set search_path = '' as $$
-  select p.hotel_id from public.profiles p
-    join public.hotels h on h.id = p.hotel_id
-   where p.id = (select auth.uid())
-     and p.is_active
-     and (p.access_expires_at is null or p.access_expires_at > now())
-     and h.status = 'active'
-$$;
 
 create function private.is_super() returns boolean
 language sql stable security definer set search_path = '' as $$
@@ -414,13 +420,6 @@ begin
   end if;
 end $$;
 
-create function private.require_niyojan() returns void
-language plpgsql stable security definer set search_path = '' as $$
-begin
-  if not (private.my_role() = 'niyojan' or private.is_super() or private.is_service()) then
-    raise exception 'Not allowed' using errcode = '42501';
-  end if;
-end $$;
 
 -- True when the month holding this day is locked for the hotel.
 create function private.month_locked(p_hotel uuid, p_day date) returns boolean
@@ -438,21 +437,99 @@ create function private.set_updated_at() returns trigger
 language plpgsql set search_path = '' as $$
 begin new.updated_at := now(); return new; end $$;
 
--- Builds EMP-0001-001 and keeps approval in the Super Admin's hands.
+-- ---------- Building an ID ----------
+
+-- The four letters of a hotel: the FIRST AND LAST letter of each of the first
+-- two words of its name.
+--   Seaside Residency  S..E R..Y -> SERY      Riverside Inn  R..E I..N -> REIN
+-- A one-word name uses its first three letters and its last. Anything that is
+-- not A-Z separates words, so digits and punctuation are ignored rather than
+-- carried into the ID, and a leading "The" is dropped when a word follows.
+create function private.hotel_slug_from_name(p_name text) returns text
+language plpgsql immutable set search_path = '' as $$
+declare v_words text[]; v_slug text;
+begin
+  v_words := array(
+    select w
+    from unnest(regexp_split_to_array(upper(coalesce(p_name, '')), '[^A-Z]+'))
+         with ordinality as t(w, i)
+    where w <> '' order by i);
+
+  if coalesce(array_length(v_words, 1), 0) > 1 and v_words[1] = 'THE' then
+    v_words := v_words[2:];
+  end if;
+
+  if coalesce(array_length(v_words, 1), 0) = 0 then
+    v_slug := 'XXXX';
+  elsif array_length(v_words, 1) = 1 then
+    v_slug := left(v_words[1], 3) || right(v_words[1], 1);
+  else
+    v_slug := left(v_words[1], 1) || right(v_words[1], 1)
+           || left(v_words[2], 1) || right(v_words[2], 1);
+  end if;
+
+  return left(rpad(v_slug, 4, 'X'), 4);  -- always exactly four
+end $$;
+
+-- The same letters, made unique: HPGD taken -> HPG2, HPG3 ... HP10.
+create function private.unique_hotel_slug(p_name text, p_exclude uuid default null)
+returns text language plpgsql set search_path = '' as $$
+declare v_base text := private.hotel_slug_from_name(p_name);
+        v_try text := v_base; v_n integer := 1;
+begin
+  while exists (select 1 from public.hotels
+                 where hotel_slug = v_try and (p_exclude is null or id <> p_exclude)) loop
+    v_n := v_n + 1;
+    if v_n > 99 then
+      raise exception 'No free ID letters left for "%"; set the ID by hand', p_name;
+    end if;
+    v_try := case when v_n <= 9 then left(v_base, 3) || v_n::text
+                  else left(v_base, 2) || lpad(v_n::text, 2, '0') end;
+  end loop;
+  return v_try;
+end $$;
+
+-- How many hotels have registered in one year. A counter table rather than
+-- max()+1, so two hotels saved at the same moment cannot share a number.
+create table private.hotel_year_seq (
+  yy      smallint primary key,
+  last_no integer not null default 0
+);
+
+create function private.next_hotel_year_no(p_yy integer) returns integer
+language plpgsql set search_path = '' as $$
+declare v_no integer;
+begin
+  insert into private.hotel_year_seq (yy, last_no) values (p_yy, 1)
+  on conflict (yy) do update set last_no = private.hotel_year_seq.last_no + 1
+  returning last_no into v_no;
+  return v_no;
+end $$;
+
+-- TVT-SERY-2501. Two digits for the year; two for the sequence, growing to
+-- three if a year ever passes 99 hotels rather than wrapping.
+create function private.hotel_code_build(p_slug text, p_yy integer, p_no integer)
+returns text language sql immutable set search_path = '' as $$
+  select 'TVT-' || p_slug || '-' || lpad(p_yy::text, 2, '0')
+         || lpad(p_no::text, greatest(2, length(p_no::text)), '0')
+$$;
+
+-- Builds TVT-SERY-EMP01 and keeps approval in the Super Admin's hands.
 create function private.employee_before_write() returns trigger
 language plpgsql security definer set search_path = '' as $$
-declare v_no bigint; v_domain text;
+declare v_slug text; v_domain text;
 begin
   if tg_op = 'INSERT' then
     update public.hotels set last_employee_no = last_employee_no + 1
-      where id = new.hotel_id returning hotel_no, last_employee_no into v_no, new.employee_no;
-    new.employee_code := 'EMP-' || lpad(v_no::text, greatest(4, length(v_no::text)), '0')
-      || '-' || lpad(new.employee_no::text, greatest(3, length(new.employee_no::text)), '0');
+      where id = new.hotel_id
+      returning hotel_slug, last_employee_no into v_slug, new.employee_no;
 
-    if private.my_role() = 'hotel_admin' then
-      new.status := 'pending';
-      new.login_email := null;
+    if v_slug is null then
+      raise exception 'That hotel has no ID letters yet, so an employee ID cannot be built';
     end if;
+
+    new.employee_code := 'TVT-' || v_slug || '-EMP'
+      || lpad(new.employee_no::text, greatest(2, length(new.employee_no::text)), '0');
 
     if new.login_email is null then
       select login_domain into v_domain from public.app_settings where id;
@@ -461,30 +538,32 @@ begin
       end if;
     end if;
   else
+    -- An ID that has gone out on a report has to keep meaning what it meant.
     if new.employee_code <> old.employee_code
        or new.hotel_id <> old.hotel_id
        or new.employee_no <> old.employee_no then
       raise exception 'Employee ID and hotel cannot be changed';
     end if;
-    if private.my_role() = 'hotel_admin' and
-       ((new.status = 'active' and old.status <> 'active')
-        or new.login_email is distinct from old.login_email) then
-      raise exception 'Only the Super Admin can approve an employee' using errcode = '42501';
-    end if;
   end if;
   return new;
 end $$;
 
--- Builds DEV-0001-01.
+-- Builds TVT-SERY-DEV01.
 create function private.device_before_write() returns trigger
 language plpgsql security definer set search_path = '' as $$
-declare v_no bigint;
+declare v_slug text;
 begin
   if tg_op = 'INSERT' then
     update public.hotels set last_device_no = last_device_no + 1
-      where id = new.hotel_id returning hotel_no, last_device_no into v_no, new.device_no;
-    new.device_code := 'DEV-' || lpad(v_no::text, greatest(4, length(v_no::text)), '0')
-      || '-' || lpad(new.device_no::text, greatest(2, length(new.device_no::text)), '0');
+      where id = new.hotel_id
+      returning hotel_slug, last_device_no into v_slug, new.device_no;
+
+    if v_slug is null then
+      raise exception 'That hotel has no ID letters yet, so a device ID cannot be built';
+    end if;
+
+    new.device_code := 'TVT-' || v_slug || '-DEV'
+      || lpad(new.device_no::text, greatest(2, length(new.device_no::text)), '0');
   elsif new.device_code <> old.device_code
         or new.hotel_id <> old.hotel_id
         or new.device_no <> old.device_no then
@@ -493,13 +572,36 @@ begin
   return new;
 end $$;
 
--- Builds the hotel's own login email when a domain is set.
+-- Builds TVT-SERY-2501 and records who created the hotel.
 create function private.hotel_before_write() returns trigger
 language plpgsql security definer set search_path = '' as $$
-declare v_domain text;
+declare v_yy integer; v_no integer;
 begin
-  if tg_op = 'INSERT' and new.created_by is null then
-    new.created_by := (select auth.uid());
+  if tg_op = 'INSERT' then
+    if new.created_by is null then
+      new.created_by := (select auth.uid());
+    end if;
+
+    if new.hotel_slug is null or btrim(new.hotel_slug) = '' then
+      new.hotel_slug := private.unique_hotel_slug(new.name);
+    else
+      new.hotel_slug := upper(btrim(new.hotel_slug));
+    end if;
+
+    if new.hotel_code is null or btrim(new.hotel_code) = '' then
+      v_yy := extract(year from coalesce(new.onboarded_on, current_date))::integer % 100;
+      v_no := private.next_hotel_year_no(v_yy);
+      new.hotel_code := private.hotel_code_build(new.hotel_slug, v_yy, v_no);
+    else
+      new.hotel_code := upper(btrim(new.hotel_code));
+    end if;
+  else
+    -- An ID may be corrected through set_hotel_code, but never blanked.
+    if new.hotel_code is null or btrim(new.hotel_code) = '' then
+      raise exception 'A hotel cannot be left without an ID';
+    end if;
+    new.hotel_code := upper(btrim(new.hotel_code));
+    new.hotel_slug := coalesce(nullif(upper(btrim(new.hotel_slug)), ''), old.hotel_slug);
   end if;
   return new;
 end $$;
@@ -524,36 +626,6 @@ begin
   end if;
 
   return case when tg_op = 'DELETE' then old else new end;
-end $$;
-
--- Stamps the ticket's own timestamps when its state moves.
-create function private.ticket_before_update() returns trigger
-language plpgsql set search_path = '' as $$
-begin
-  if new.status = 'resolved' and old.status <> 'resolved' then new.resolved_at := now(); end if;
-  if new.status = 'closed'   and old.status <> 'closed'   then new.closed_at := now(); end if;
-  if new.status not in ('resolved','closed') then
-    new.resolved_at := null; new.closed_at := null;
-  end if;
-  return new;
-end $$;
-
--- The side writing a message cannot choose to speak as another side.
-create function private.ticket_message_before_insert() returns trigger
-language plpgsql security definer set search_path = '' as $$
-declare v_role public.user_role;
-begin
-  v_role := private.my_role();
-  if v_role is null then raise exception 'Not allowed' using errcode = '42501'; end if;
-
-  new.author_id := (select auth.uid());
-  new.author_role := v_role;
-
-  if v_role = 'hotel_admin' then new.visibility := 'hotel';
-  elsif v_role = 'niyojan'  then new.visibility := 'niyojan';
-  end if;
-
-  return new;
 end $$;
 
 -- Every change in the main tables is recorded.
@@ -586,14 +658,13 @@ create trigger set_updated_at before update on public.device_assignments  for ea
 create trigger set_updated_at before update on public.hourly_rates        for each row execute function private.set_updated_at();
 create trigger set_updated_at before update on public.recordings          for each row execute function private.set_updated_at();
 create trigger set_updated_at before update on public.monthly_statements  for each row execute function private.set_updated_at();
-create trigger set_updated_at before update on public.tickets             for each row execute function private.set_updated_at();
+create trigger set_updated_at before update on public.referral_partners   for each row execute function private.set_updated_at();
+create trigger set_updated_at before update on public.hotel_partners      for each row execute function private.set_updated_at();
 
-create trigger hotel_codes      before insert           on public.hotels     for each row execute function private.hotel_before_write();
+create trigger hotel_codes      before insert or update on public.hotels     for each row execute function private.hotel_before_write();
 create trigger employee_codes   before insert or update on public.employees  for each row execute function private.employee_before_write();
 create trigger device_codes     before insert or update on public.devices    for each row execute function private.device_before_write();
 create trigger recording_locked before insert or update or delete on public.recordings for each row execute function private.recording_guard();
-create trigger ticket_stamps    before update           on public.tickets    for each row execute function private.ticket_before_update();
-create trigger ticket_message_author before insert      on public.ticket_messages for each row execute function private.ticket_message_before_insert();
 
 create trigger audit after insert or update or delete on public.hotels             for each row execute function private.write_audit();
 create trigger audit after insert or update or delete on public.hotel_owners       for each row execute function private.write_audit();
@@ -603,7 +674,8 @@ create trigger audit after insert or update or delete on public.device_assignmen
 create trigger audit after insert or update or delete on public.hourly_rates       for each row execute function private.write_audit();
 create trigger audit after insert or update or delete on public.recordings         for each row execute function private.write_audit();
 create trigger audit after insert or update or delete on public.monthly_statements for each row execute function private.write_audit();
-create trigger audit after insert or update or delete on public.tickets            for each row execute function private.write_audit();
+create trigger audit after insert or update or delete on public.referral_partners  for each row execute function private.write_audit();
+create trigger audit after insert or update or delete on public.hotel_partners     for each row execute function private.write_audit();
 
 -- =====================================================================
 -- 6. AMOUNT ENGINE
@@ -645,7 +717,7 @@ language sql stable security definer set search_path = '' as $$
 $$;
 
 -- =====================================================================
--- 7. THE 22 FUNCTIONS (section 8.1)
+-- 7. THE FUNCTIONS (section 8.1, plus Financial Analysis)
 -- =====================================================================
 
 -- 1. Employees of a hotel with today's rate.
@@ -656,9 +728,7 @@ returns table (employee_id uuid, employee_code text, full_name text,
                status public.employee_status, hourly_rate numeric, own_rate numeric)
 language plpgsql stable security definer set search_path = '' as $$
 begin
-  if not (private.is_super() or coalesce(private.my_hotel() = p_hotel_id, false)) then
-    raise exception 'Not allowed' using errcode = '42501';
-  end if;
+  perform private.require_super();
   return query
     select e.id, e.employee_code, e.full_name, e.status,
            private.rate_for(e.hotel_id, e.id, current_date),
@@ -732,9 +802,7 @@ declare r jsonb; v_name text; v_email text; v_phone text;
         ok integer := 0; dup integer := 0; bad integer := 0;
         added jsonb := '[]'::jsonb; problems jsonb := '[]'::jsonb; v_code text;
 begin
-  if not (private.is_super() or coalesce(private.my_hotel() = p_hotel_id, false)) then
-    raise exception 'Not allowed' using errcode = '42501';
-  end if;
+  perform private.require_super();
   if jsonb_typeof(p_rows) is distinct from 'array' then
     raise exception 'A list of rows is needed';
   end if;
@@ -799,12 +867,13 @@ returns void language plpgsql security definer set search_path = '' as $$
 begin
   perform private.require_super();
 
-  insert into public.profiles(id, role, hotel_id, full_name, is_demo, access_expires_at, created_by)
-  values (p_user_id, p_role::public.user_role, p_hotel_id,
+  -- p_hotel_id is accepted and ignored: profiles lost its hotel_id when the
+  -- hotel and Niyojan interfaces went, and callers still pass null for it.
+  insert into public.profiles(id, role, full_name, is_demo, access_expires_at, created_by)
+  values (p_user_id, p_role::public.user_role,
           coalesce(p_full_name, 'User'), p_is_demo, p_expires_at, (select auth.uid()))
   on conflict (id) do update
      set role = excluded.role,
-         hotel_id = excluded.hotel_id,
          full_name = coalesce(p_full_name, public.profiles.full_name),
          is_demo = excluded.is_demo,
          access_expires_at = excluded.access_expires_at,
@@ -948,9 +1017,7 @@ returns table (employee_id uuid, employee_code text, full_name text, work_date d
                hourly_rate numeric, amount numeric, is_locked boolean)
 language plpgsql stable security definer set search_path = '' as $$
 begin
-  if not (private.is_super() or coalesce(private.my_hotel() = p_hotel_id, false)) then
-    raise exception 'Not allowed' using errcode = '42501';
-  end if;
+  perform private.require_super();
   return query
     select a.employee_id, e.employee_code, e.full_name, a.work_date,
            a.total_minutes, a.approved_minutes, a.hourly_rate, a.amount, a.is_locked
@@ -964,9 +1031,7 @@ create function public.monthly_amount(p_hotel_id uuid, p_month date default curr
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare m_start date; m_end date; h public.hotels; st public.monthly_statements; result jsonb;
 begin
-  if not (private.is_super() or coalesce(private.my_hotel() = p_hotel_id, false)) then
-    raise exception 'Not allowed' using errcode = '42501';
-  end if;
+  perform private.require_super();
 
   m_start := date_trunc('month', p_month)::date;
   m_end := (m_start + interval '1 month')::date - 1;
@@ -1083,9 +1148,7 @@ returns jsonb language plpgsql stable security definer set search_path = '' as $
 declare m_start date; m_end date; h public.hotels;
         v_total bigint; v_approved bigint; v_days integer;
 begin
-  if not (private.is_super() or coalesce(private.my_hotel() = p_hotel_id, false)) then
-    raise exception 'Not allowed' using errcode = '42501';
-  end if;
+  perform private.require_super();
 
   m_start := date_trunc('month', p_month)::date;
   m_end := (m_start + interval '1 month')::date - 1;
@@ -1175,129 +1238,57 @@ begin
      order by coalesce(c.amount, 0) desc, h.hotel_no;
 end $$;
 
--- 15. Sends a ticket to Niyojan with a note written by the Super Admin.
-create function public.forward_ticket(p_ticket_id uuid, p_note text) returns void
-language plpgsql security definer set search_path = '' as $$
-begin
-  perform private.require_super();
-  if coalesce(trim(p_note), '') = '' then
-    raise exception 'Write the note Niyojan should read';
-  end if;
+-- ---------- Reports (sections 2.5 and 4.4) ----------
 
-  insert into public.ticket_forwards(ticket_id, note, forwarded_by)
-  values (p_ticket_id, p_note, (select auth.uid()))
-  on conflict (ticket_id) do update set note = excluded.note, forwarded_at = now();
-end $$;
-
--- ---------- Niyojan: IDs and hours only, never names ----------
-
--- 16. Total and approved hours by date and ID.
-create function public.niyojan_recordings(p_from date, p_to date,
-                                          p_hotel_code text default null,
-                                          p_employee_code text default null,
-                                          p_device_code text default null)
-returns table (hotel_code text, employee_code text, device_code text, work_date date,
-               total_hours numeric, approved_hours numeric, approval_status text)
+-- The Niyojan report. IDs and hours, and nothing else: no hotel name, no
+-- employee name, no contact detail, no amount. This function IS the privacy
+-- boundary now that Niyojan has no login, so nothing that names a person or a
+-- business may ever be added to its result.
+create function public.report_ids(p_from date, p_to date,
+                                  p_hotel_id uuid default null)
+returns table (work_date date, hotel_code text, employee_code text,
+               device_code text, total_hours numeric, approved_hours numeric)
 language plpgsql stable security definer set search_path = '' as $$
 begin
-  perform private.require_niyojan();
+  perform private.require_super();
   return query
-    select h.hotel_code, e.employee_code, d.device_code, r.work_date,
-           r.total_hours, r.approved_hours, r.approval_status
+    select r.work_date, h.hotel_code, e.employee_code, d.device_code,
+           round(r.total_minutes / 60.0, 2),
+           round(coalesce(r.approved_minutes, 0) / 60.0, 2)
       from public.recordings r
       join public.hotels h on h.id = r.hotel_id
       join public.employees e on e.id = r.employee_id
       left join public.devices d on d.id = r.device_id
      where r.work_date between p_from and p_to
-       and (p_hotel_code is null or h.hotel_code = upper(p_hotel_code))
-       and (p_employee_code is null or e.employee_code = upper(p_employee_code))
-       and (p_device_code is null or d.device_code = upper(p_device_code))
-     order by r.work_date desc, e.employee_code;
+       and (p_hotel_id is null or r.hotel_id = p_hotel_id)
+     order by r.work_date, h.hotel_code, e.employee_code;
 end $$;
 
--- 17. The list of active Hotel, Employee and Device IDs.
-create function public.niyojan_ids()
-returns table (hotel_code text, employee_code text, device_code text)
+-- The hotel report: total hours, approved hours and the date. One row per
+-- hotel per day, so a day, a week, a month or a year all come from one call.
+create function public.report_hours(p_from date, p_to date,
+                                    p_hotel_id uuid default null)
+returns table (work_date date, hotel_id uuid, hotel_code text, hotel_name text,
+               employees integer, total_hours numeric, approved_hours numeric,
+               approval_rate numeric)
 language plpgsql stable security definer set search_path = '' as $$
 begin
-  perform private.require_niyojan();
+  perform private.require_super();
   return query
-    select h.hotel_code, e.employee_code,
-           (select d.device_code
-              from public.device_assignments da
-              join public.devices d on d.id = da.device_id
-             where da.employee_id = e.id and da.ends_on is null
-             limit 1)
-      from public.hotels h
-      join public.employees e on e.hotel_id = h.id
-     where h.status = 'active' and e.status = 'active'
-     order by h.hotel_code, e.employee_code;
+    select r.work_date, h.id, h.hotel_code, h.name,
+           count(distinct r.employee_id)::integer,
+           round(sum(r.total_minutes) / 60.0, 2),
+           round(sum(coalesce(r.approved_minutes, 0)) / 60.0, 2),
+           case when sum(r.total_minutes) = 0 then 0
+                else round(sum(coalesce(r.approved_minutes, 0)) * 100.0
+                           / sum(r.total_minutes), 1) end
+      from public.recordings r
+      join public.hotels h on h.id = r.hotel_id
+     where r.work_date between p_from and p_to
+       and (p_hotel_id is null or r.hotel_id = p_hotel_id)
+     group by r.work_date, h.id, h.hotel_code, h.name
+     order by r.work_date, h.hotel_code;
 end $$;
-
--- 18. Niyojan's own tickets and the ones forwarded to it.
-create function public.niyojan_tickets()
-returns table (id uuid, ticket_no bigint, subject text, description text, category text,
-               status public.ticket_status, priority public.ticket_priority,
-               is_forwarded boolean, hotel_code text, employee_code text, device_code text,
-               created_at timestamptz)
-language plpgsql stable security definer set search_path = '' as $$
-begin
-  perform private.require_niyojan();
-  return query
-    select t.id, t.ticket_no, t.subject,
-           -- A forwarded ticket shows the Super Admin's note, never the hotel's words.
-           case when f.id is not null then f.note else t.description end,
-           t.category, t.status, t.priority,
-           f.id is not null,
-           h.hotel_code, e.employee_code, d.device_code, t.created_at
-      from public.tickets t
-      left join public.ticket_forwards f on f.ticket_id = t.id
-      left join public.hotels h on h.id = t.hotel_id
-      left join public.employees e on e.id = t.employee_id
-      left join public.devices d on d.id = t.device_id
-     where t.source = 'niyojan' or f.id is not null
-     order by t.created_at desc;
-end $$;
-
--- 19. Raises a ticket using CRM IDs.
-create function public.niyojan_raise_ticket(p_subject text, p_description text,
-                                            p_category text default 'other',
-                                            p_hotel_code text default null,
-                                            p_employee_code text default null,
-                                            p_device_code text default null)
-returns uuid language plpgsql security definer set search_path = '' as $$
-declare v_hotel uuid; v_emp uuid; v_dev uuid; v_id uuid;
-begin
-  if private.my_role() is distinct from 'niyojan' then
-    raise exception 'Not allowed' using errcode = '42501';
-  end if;
-
-  if coalesce(p_employee_code, '') <> '' then
-    select id, hotel_id into v_emp, v_hotel from public.employees
-     where employee_code = upper(p_employee_code);
-    if v_emp is null then raise exception 'No employee with the ID %', p_employee_code; end if;
-  end if;
-
-  if coalesce(p_device_code, '') <> '' then
-    select id, hotel_id into v_dev, v_hotel from public.devices
-     where device_code = upper(p_device_code);
-    if v_dev is null then raise exception 'No device with the ID %', p_device_code; end if;
-  end if;
-
-  if v_hotel is null and coalesce(p_hotel_code, '') <> '' then
-    select id into v_hotel from public.hotels where hotel_code = upper(p_hotel_code);
-    if v_hotel is null then raise exception 'No hotel with the ID %', p_hotel_code; end if;
-  end if;
-
-  insert into public.tickets(source, raised_by, hotel_id, employee_id, device_id,
-                             category, subject, description)
-  values ('niyojan', (select auth.uid()), v_hotel, v_emp, v_dev,
-          p_category, p_subject, p_description)
-  returning id into v_id;
-  return v_id;
-end $$;
-
--- ---------- Dashboards ----------
 
 -- 20. The Super Admin's home figures for one month.
 create function public.dashboard_super_admin(p_month date default current_date)
@@ -1325,100 +1316,286 @@ begin
     'total_minutes', v_total,
     'approved_minutes', v_approved,
     'amount', v_amount,
-    'open_tickets', (select count(*) from public.tickets
-                      where status in ('open', 'in_progress', 'waiting')),
     'import_errors', (select count(*) from public.import_errors e
                        join public.import_batches b on b.id = e.batch_id
                       where b.started_at >= m_start
                         and b.started_at < (m_start + interval '1 month')));
 end $$;
 
--- 21. A hotel's own home figures for one month.
-create function public.dashboard_hotel(p_month date default current_date)
-returns jsonb language plpgsql stable security definer set search_path = '' as $$
-declare v_hotel uuid; m_start date; m_end date; h public.hotels;
-        v_total bigint; v_approved bigint; v_amount numeric; v_final boolean;
+
+
+
+
+-- ---------- Financial analysis (hotel / TVT / referral partner) ----------
+--
+-- The split is computed in financial_analysis() and financial_trend() and
+-- nowhere else. Both read the same amount engine the Amounts screen reads, so
+-- a figure here can never disagree with a figure there.
+
+-- 21. Partners, with how many hotels each one is on.
+create function public.referral_partner_list()
+returns table (partner_id uuid, partner_code text, name text, contact_name text,
+               email text, phone text, is_active boolean, hotels integer)
+language plpgsql stable security definer set search_path = '' as $$
 begin
-  v_hotel := private.my_hotel();
-  if v_hotel is null then raise exception 'No hotel for this login' using errcode = '42501'; end if;
-
-  m_start := date_trunc('month', p_month)::date;
-  m_end := (m_start + interval '1 month')::date - 1;
-  select * into h from public.hotels where id = v_hotel;
-
-  select coalesce(sum(total_minutes), 0), coalesce(sum(approved_minutes), 0),
-         coalesce(sum(amount), 0)
-    into v_total, v_approved, v_amount
-    from private.amounts_for(v_hotel, m_start, m_end);
-
-  v_final := private.month_locked(v_hotel, m_start);
-
-  return jsonb_build_object(
-    'period_month', m_start,
-    'employees', (select count(*) from public.employees
-                   where hotel_id = v_hotel and status = 'active'),
-    'total_minutes', v_total,
-    'approved_minutes', v_approved,
-    'approval_rate', case when v_total = 0 then 0
-                          else round(v_approved * 100.0 / v_total, 1) end,
-    'amount', v_amount,
-    'currency', h.currency,
-    'is_final', v_final,
-    'open_tickets', (select count(*) from public.tickets
-                      where hotel_id = v_hotel
-                        and status in ('open', 'in_progress', 'waiting')));
+  perform private.require_super();
+  return query
+    select p.id, p.partner_code, p.name, p.contact_name, p.email, p.phone, p.is_active,
+           (select count(*)::integer from public.hotel_partners hp where hp.partner_id = p.id)
+      from public.referral_partners p
+     order by p.partner_no;
 end $$;
 
--- 22. Niyojan's home figures: hours and IDs, never names or amounts.
-create function public.dashboard_niyojan(p_month date default current_date)
-returns jsonb language plpgsql stable security definer set search_path = '' as $$
-declare m_start date; m_end date;
+-- 22. Adds a partner, or edits one when p_id is given.
+create function public.save_referral_partner(p_name text, p_id uuid default null,
+                                             p_contact_name text default null,
+                                             p_email text default null,
+                                             p_phone text default null,
+                                             p_is_active boolean default true,
+                                             p_notes text default null)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v_id uuid;
 begin
-  perform private.require_niyojan();
-  m_start := date_trunc('month', p_month)::date;
-  m_end := (m_start + interval '1 month')::date - 1;
+  perform private.require_super();
 
-  return jsonb_build_object(
-    'period_month', m_start,
-    'hotels', (select count(*) from public.hotels where status = 'active'),
-    'employees', (select count(*) from public.employees where status = 'active'),
-    'total_hours', coalesce((select round(sum(total_minutes) / 60.0, 2)
-                               from public.recordings
-                              where work_date between m_start and m_end), 0),
-    'approved_hours', coalesce((select round(sum(approved_minutes) / 60.0, 2)
-                                  from public.recordings
-                                 where work_date between m_start and m_end), 0),
-    'open_tickets', (select count(*) from public.tickets t
-                      left join public.ticket_forwards f on f.ticket_id = t.id
-                     where (t.source = 'niyojan' or f.id is not null)
-                       and t.status in ('open', 'in_progress', 'waiting')),
-    'by_hotel', coalesce((
-      select jsonb_agg(jsonb_build_object(
-               'hotel_code', x.hotel_code,
-               'total_hours', x.total_hours,
-               'approved_hours', x.approved_hours) order by x.hotel_code)
-        from (select h.hotel_code,
-                     round(sum(r.total_minutes) / 60.0, 2) as total_hours,
-                     round(sum(r.approved_minutes) / 60.0, 2) as approved_hours
-                from public.recordings r
-                join public.hotels h on h.id = r.hotel_id
-               where r.work_date between m_start and m_end
-               group by h.hotel_code) x), '[]'::jsonb));
+  if coalesce(btrim(p_name), '') = '' then
+    raise exception 'A partner needs a name.';
+  end if;
+
+  if p_id is null then
+    insert into public.referral_partners(name, contact_name, email, phone, is_active, notes, created_by)
+    values (btrim(p_name), p_contact_name, p_email, p_phone, p_is_active, p_notes, (select auth.uid()))
+    returning id into v_id;
+  else
+    update public.referral_partners
+       set name = btrim(p_name), contact_name = p_contact_name, email = p_email,
+           phone = p_phone, is_active = p_is_active, notes = p_notes
+     where id = p_id
+    returning id into v_id;
+    if v_id is null then raise exception 'Partner not found'; end if;
+  end if;
+
+  return v_id;
 end $$;
 
+-- 23. Puts a hotel on a partner at a percentage, or moves it to another partner.
+create function public.set_hotel_partner(p_hotel_id uuid, p_partner_id uuid,
+                                         p_commission_pct numeric)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.require_super();
+
+  if p_commission_pct is null or p_commission_pct < 0 or p_commission_pct > 100 then
+    raise exception 'A commission is a percentage between 0 and 100.';
+  end if;
+  if not exists (select 1 from public.hotels where id = p_hotel_id) then
+    raise exception 'Hotel not found';
+  end if;
+  if not exists (select 1 from public.referral_partners where id = p_partner_id) then
+    raise exception 'Partner not found';
+  end if;
+
+  insert into public.hotel_partners(hotel_id, partner_id, commission_pct, created_by)
+  values (p_hotel_id, p_partner_id, p_commission_pct, (select auth.uid()))
+  on conflict (hotel_id) do update
+     set partner_id = excluded.partner_id,
+         commission_pct = excluded.commission_pct,
+         updated_at = now();
+end $$;
+
+-- 24. Takes a hotel off its partner. The hotel keeps every past figure; only
+--     what is earned from now on changes, because the percentage is read live.
+create function public.clear_hotel_partner(p_hotel_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.require_super();
+  delete from public.hotel_partners where hotel_id = p_hotel_id;
+end $$;
+
+-- 25. Sets what TVT charges on a hotel, as a percentage of the hotel's amount.
+create function public.set_tvt_fee(p_hotel_id uuid, p_pct numeric)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.require_super();
+
+  if p_pct is null or p_pct < 0 or p_pct > 100 then
+    raise exception 'A fee is a percentage between 0 and 100.';
+  end if;
+
+  update public.hotels set tvt_fee_pct = p_pct where id = p_hotel_id;
+  if not found then raise exception 'Hotel not found'; end if;
+end $$;
+
+-- 25b. Corrects a hotel's ID by hand. The database assigns TVT-SERY-2501 the
+--      moment the hotel is saved; this is the only way to change it.
+--
+--      When the new code is in the house shape - TVT-ABCD-anything - the
+--      hotel's four letters move with it, so employees added afterwards match
+--      the new code. Employee and device IDs ALREADY ISSUED are not rewritten:
+--      an ID that has gone out on a report has to keep meaning what it meant.
+create function public.set_hotel_code(p_hotel_id uuid, p_code text)
+returns text language plpgsql security definer set search_path = '' as $$
+declare v_code text := upper(btrim(coalesce(p_code, ''))); v_slug text;
+begin
+  perform private.require_super();
+
+  if v_code !~ '^[A-Z0-9][A-Z0-9-]{1,18}[A-Z0-9]$' then
+    raise exception 'A hotel ID is 3 to 20 characters: capitals, digits and hyphens, starting and ending on a letter or digit';
+  end if;
+
+  if exists (select 1 from public.hotels where hotel_code = v_code and id <> p_hotel_id) then
+    raise exception 'Another hotel already has the ID %', v_code;
+  end if;
+
+  v_slug := substring(v_code from '^TVT-([A-Z0-9]{4})-');
+
+  if v_slug is not null
+     and exists (select 1 from public.hotels where hotel_slug = v_slug and id <> p_hotel_id) then
+    raise exception 'Another hotel already uses the letters %', v_slug;
+  end if;
+
+  update public.hotels
+     set hotel_code = v_code, hotel_slug = coalesce(v_slug, hotel_slug)
+   where id = p_hotel_id;
+  if not found then raise exception 'Hotel not found'; end if;
+
+  return v_code;
+end $$;
+
+-- 26. One row per hotel: what the hotel earns, what TVT charges, what the
+--     referral partner takes out of that, and what TVT is left with.
+create function public.financial_analysis(p_from date, p_to date,
+                                          p_hotel_id uuid default null)
+returns table (hotel_id uuid, hotel_code text, hotel_name text, currency text,
+               approved_hours numeric, hotel_amount numeric,
+               tvt_fee_pct numeric, tvt_fee numeric,
+               partner_id uuid, partner_code text, partner_name text,
+               commission_pct numeric, partner_commission numeric,
+               tvt_net numeric)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform private.require_super();
+  return query
+    select h.id, h.hotel_code, h.name, h.currency::text,
+           round(a.approved_minutes / 60.0, 2),
+           round(a.amount, 2),
+           h.tvt_fee_pct,
+           round(a.amount * h.tvt_fee_pct / 100.0, 2),
+           pr.id, pr.partner_code, pr.name,
+           coalesce(hp.commission_pct, 0),
+           round(a.amount * coalesce(hp.commission_pct, 0) / 100.0, 2),
+           round(a.amount * h.tvt_fee_pct / 100.0, 2)
+             - round(a.amount * coalesce(hp.commission_pct, 0) / 100.0, 2)
+      from public.hotels h
+      left join public.hotel_partners hp on hp.hotel_id = h.id
+      left join public.referral_partners pr on pr.id = hp.partner_id
+      cross join lateral (
+        select coalesce(sum(x.approved_minutes), 0)::numeric as approved_minutes,
+               coalesce(sum(x.amount), 0)::numeric as amount
+          from private.amounts_for(h.id, p_from, p_to) x) a
+     where p_hotel_id is null or h.id = p_hotel_id
+     order by h.hotel_no;
+end $$;
+
+-- 27. The same three numbers month by month, for the trend chart.
+create function public.financial_trend(p_from date, p_to date,
+                                       p_hotel_id uuid default null)
+returns table (period_month date, hotel_amount numeric, tvt_fee numeric,
+               partner_commission numeric, tvt_net numeric)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform private.require_super();
+  return query
+    select m.month,
+           round(sum(m.amt), 2),
+           round(sum(m.amt * m.fee_pct / 100.0), 2),
+           round(sum(m.amt * m.com_pct / 100.0), 2),
+           round(sum(m.amt * m.fee_pct / 100.0), 2)
+             - round(sum(m.amt * m.com_pct / 100.0), 2)
+      from (select date_trunc('month', x.work_date::timestamp)::date as month,
+                   x.amount as amt,
+                   h.tvt_fee_pct as fee_pct,
+                   coalesce(hp.commission_pct, 0) as com_pct
+              from public.hotels h
+              left join public.hotel_partners hp on hp.hotel_id = h.id
+              cross join lateral private.amounts_for(h.id, p_from, p_to) x
+             where p_hotel_id is null or h.id = p_hotel_id) m
+     group by m.month
+     order by m.month;
+end $$;
+
+-- 28. What each referral partner has earned, across all of their hotels.
+create function public.financial_by_partner(p_from date, p_to date)
+returns table (partner_id uuid, partner_code text, partner_name text,
+               hotels integer, hotel_amount numeric, commission numeric)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform private.require_super();
+  return query
+    select pr.id, pr.partner_code, pr.name,
+           count(distinct f.hotel_id)::integer,
+           round(coalesce(sum(f.hotel_amount), 0), 2),
+           round(coalesce(sum(f.partner_commission), 0), 2)
+      from public.referral_partners pr
+      join public.hotel_partners hp on hp.partner_id = pr.id
+      join public.financial_analysis(p_from, p_to) f on f.hotel_id = hp.hotel_id
+     group by pr.id, pr.partner_code, pr.name, pr.partner_no
+     order by pr.partner_no;
+end $$;
+
+-- 29. Every hotel's money and hours over any period, for the Amounts list.
+--     performance_by_hotel() answers the same question for a calendar month
+--     only; this one takes a from/to, so a day, a week, a month or a year all
+--     come from one call. locked_months says how many calendar months inside
+--     the period are already final, which is what decides whether the amount
+--     shown is an estimate or the finished figure.
+create function public.hotel_amounts(p_from date, p_to date)
+returns table (hotel_id uuid, hotel_code text, hotel_name text, city text,
+               currency text, status public.hotel_status,
+               employees integer, hourly_rate numeric,
+               total_minutes bigint, approved_minutes bigint,
+               approval_rate numeric, amount numeric,
+               locked_months integer, total_months integer)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform private.require_super();
+  return query
+    select h.id, h.hotel_code, h.name, h.city, h.currency::text, h.status,
+           (select count(*)::integer from public.employees e
+             where e.hotel_id = h.id and e.status <> 'inactive'),
+           private.rate_for(h.id, null, p_to),
+           coalesce(c.total_minutes, 0), coalesce(c.approved_minutes, 0),
+           case when coalesce(c.total_minutes, 0) = 0 then 0
+                else round(c.approved_minutes * 100.0 / c.total_minutes, 1) end,
+           coalesce(c.amount, 0),
+           (select count(*)::integer from public.monthly_statements s
+             where s.hotel_id = h.id and s.status = 'locked'
+               and s.period_month between date_trunc('month', p_from)::date
+                                      and date_trunc('month', p_to)::date),
+           (
+             (extract(year from p_to)::integer * 12 + extract(month from p_to)::integer)
+           - (extract(year from p_from)::integer * 12 + extract(month from p_from)::integer)
+           + 1
+           )
+      from public.hotels h
+      left join lateral (
+           select sum(a.total_minutes)::bigint as total_minutes,
+                  sum(a.approved_minutes)::bigint as approved_minutes,
+                  sum(a.amount) as amount
+             from private.amounts_for(h.id, p_from, p_to) a) c on true
+     where h.status <> 'closed'
+     order by h.hotel_no;
+end $$;
 
 -- =====================================================================
 -- 8. ROW LEVEL SECURITY (section 9)
 --
 -- The rule behind every policy below:
---   * Super Admin  sees and changes everything.
---   * A hotel      sees only its own rows, and changes only the few things
---                  it is allowed to: its employees, its devices, its tickets.
---   * Niyojan      gets NO table access at all. It reads only through the
---                  niyojan_* functions, which return IDs and hours and never
---                  a hotel name, an employee name, a contact detail or an
---                  amount. This is the privacy boundary in section 1.5, and
---                  it is enforced here by the absence of any niyojan policy.
+--   * The Super Admin is the only login, and sees everything.
+--   * Hotels and Niyojan never sign in. They receive generated reports, and
+--     the Niyojan report carries IDs and hours only: no hotel name, no employee
+--     name, no contact detail, no amount. The privacy boundary of section 1.5
+--     now lives in report_ids() rather than in a policy.
 -- =====================================================================
 
 alter table public.app_settings          enable row level security;
@@ -1435,9 +1612,8 @@ alter table public.import_errors         enable row level security;
 alter table public.recordings            enable row level security;
 alter table public.monthly_statements    enable row level security;
 alter table public.daily_amounts         enable row level security;
-alter table public.tickets               enable row level security;
-alter table public.ticket_forwards       enable row level security;
-alter table public.ticket_messages       enable row level security;
+alter table public.referral_partners     enable row level security;
+alter table public.hotel_partners        enable row level security;
 alter table public.audit_logs            enable row level security;
 
 -- Nobody bypasses RLS by owning the table.
@@ -1455,9 +1631,8 @@ alter table public.import_errors         force row level security;
 alter table public.recordings            force row level security;
 alter table public.monthly_statements    force row level security;
 alter table public.daily_amounts         force row level security;
-alter table public.tickets               force row level security;
-alter table public.ticket_forwards       force row level security;
-alter table public.ticket_messages       force row level security;
+alter table public.referral_partners     force row level security;
+alter table public.hotel_partners        force row level security;
 alter table public.audit_logs            force row level security;
 
 -- ---------- The Super Admin: one policy per table ----------
@@ -1469,8 +1644,7 @@ begin
     'app_settings','hotels','profiles','hotel_owners','employees','devices',
     'device_assignments','hourly_rates','import_batches','import_files',
     'import_errors','recordings','monthly_statements','daily_amounts',
-    'tickets','ticket_forwards',
-    'ticket_messages','audit_logs']
+    'referral_partners','hotel_partners','audit_logs']
   loop
     -- is_service() is here as well as is_super() so that the service key, which
     -- the setup script and the seed use, is not stopped by a policy. The function
@@ -1492,97 +1666,9 @@ create policy own_profile_read on public.profiles
 create policy settings_read on public.app_settings
   for select to authenticated using (true);
 
--- ---------- A hotel sees its own rows ----------
-
-create policy hotel_read_self on public.hotels
-  for select to authenticated using (id = private.my_hotel());
-
-create policy hotel_read_owners on public.hotel_owners
-  for select to authenticated using (hotel_id = private.my_hotel());
-
-create policy hotel_read_employees on public.employees
-  for select to authenticated using (hotel_id = private.my_hotel());
-
-create policy hotel_read_devices on public.devices
-  for select to authenticated using (hotel_id = private.my_hotel());
-
-create policy hotel_read_assignments on public.device_assignments
-  for select to authenticated using (hotel_id = private.my_hotel());
-
-create policy hotel_read_rates on public.hourly_rates
-  for select to authenticated using (hotel_id = private.my_hotel());
-
-create policy hotel_read_recordings on public.recordings
-  for select to authenticated using (hotel_id = private.my_hotel());
-
-create policy hotel_read_statements on public.monthly_statements
-  for select to authenticated using (hotel_id = private.my_hotel());
-
-create policy hotel_read_amounts on public.daily_amounts
-  for select to authenticated using (hotel_id = private.my_hotel());
-
-create policy hotel_read_history on public.audit_logs
-  for select to authenticated using (hotel_id = private.my_hotel());
-
--- import_batches, import_files and import_errors belong to the Super Admin's
--- upload screen, so they get no hotel policy either.
-
--- ---------- A hotel adds its own employees and devices ----------
--- The triggers above force a new employee to 'pending' and clear its login
--- email, so a hotel can propose an employee but never approve one.
-
-create policy hotel_add_employee on public.employees
-  for insert to authenticated with check (hotel_id = private.my_hotel());
-
-create policy hotel_edit_employee on public.employees
-  for update to authenticated
-  using (hotel_id = private.my_hotel())
-  with check (hotel_id = private.my_hotel());
-
-create policy hotel_add_device on public.devices
-  for insert to authenticated with check (hotel_id = private.my_hotel());
-
-create policy hotel_edit_device on public.devices
-  for update to authenticated
-  using (hotel_id = private.my_hotel())
-  with check (hotel_id = private.my_hotel());
-
-create policy hotel_add_assignment on public.device_assignments
-  for insert to authenticated with check (hotel_id = private.my_hotel());
-
-create policy hotel_edit_assignment on public.device_assignments
-  for update to authenticated
-  using (hotel_id = private.my_hotel())
-  with check (hotel_id = private.my_hotel());
-
--- ---------- Tickets ----------
-
-create policy hotel_read_tickets on public.tickets
-  for select to authenticated using (hotel_id = private.my_hotel());
-
-create policy hotel_raise_ticket on public.tickets
-  for insert to authenticated
-  with check (hotel_id = private.my_hotel()
-              and source = 'hotel'
-              and raised_by = (select auth.uid()));
-
--- A hotel reads the messages on its own tickets, but never an internal note.
-create policy hotel_read_messages on public.ticket_messages
-  for select to authenticated
-  using (visibility <> 'internal'
-         and exists (select 1 from public.tickets t
-                      where t.id = ticket_id and t.hotel_id = private.my_hotel()));
-
-create policy hotel_write_messages on public.ticket_messages
-  for insert to authenticated
-  with check (visibility = 'hotel'
-              and author_id = (select auth.uid())
-              and exists (select 1 from public.tickets t
-                           where t.id = ticket_id and t.hotel_id = private.my_hotel()));
-
--- Niyojan's own messages travel through niyojan_* functions only; ticket_forwards
--- has no policy beyond the Super Admin's, because the note is written there and
--- read back through niyojan_tickets().
+-- Nothing below the Super Admin needs a policy any more. Hotels and Niyojan
+-- have no login: they receive a report file, generated here. That is a stronger
+-- boundary than RLS ever was, because there is no session to get wrong.
 
 
 -- =====================================================================
@@ -1611,7 +1697,7 @@ alter default privileges in schema public
 -- expressions are evaluated as the table owner, but granting them makes the policies
 -- work even if that ever changes.
 grant usage on schema private to authenticated;
-grant execute on function private.my_role(), private.my_hotel(), private.is_super(),
+grant execute on function private.my_role(), private.is_super(),
                          private.is_service(), private.month_locked(uuid, date)
   to authenticated;
 
@@ -1620,7 +1706,7 @@ grant select on public.app_settings, public.hotels, public.profiles,
                public.device_assignments, public.hourly_rates,
                public.import_batches, public.import_files, public.import_errors,
                public.recordings, public.monthly_statements, public.daily_amounts,
-               public.tickets, public.ticket_forwards, public.ticket_messages,
+               public.referral_partners, public.hotel_partners,
                public.audit_logs
   to authenticated;
 
@@ -1629,13 +1715,13 @@ grant insert, update, delete on
                public.employees, public.devices, public.device_assignments,
                public.hourly_rates, public.import_batches, public.import_files,
                public.import_errors, public.recordings, public.monthly_statements,
-               public.tickets, public.ticket_forwards, public.ticket_messages
+               public.referral_partners, public.hotel_partners
   to authenticated;
 
 -- profiles, daily_amounts and audit_logs are written by
 -- functions and triggers only, so no write grant is given here.
 
--- The 22 functions are the real interface.
+-- The functions are the real interface.
 grant execute on function
   public.employee_rates(uuid),
   public.set_hourly_rate(uuid, numeric, uuid, date),
@@ -1652,14 +1738,19 @@ grant execute on function
   public.unlock_month(uuid, date),
   public.performance_report(uuid, date),
   public.performance_by_hotel(date),
-  public.forward_ticket(uuid, text),
-  public.niyojan_recordings(date, date, text, text, text),
-  public.niyojan_ids(),
-  public.niyojan_tickets(),
-  public.niyojan_raise_ticket(text, text, text, text, text, text),
+  public.report_ids(date, date, uuid),
+  public.report_hours(date, date, uuid),
   public.dashboard_super_admin(date),
-  public.dashboard_hotel(date),
-  public.dashboard_niyojan(date)
+  public.referral_partner_list(),
+  public.save_referral_partner(text, uuid, text, text, text, boolean, text),
+  public.set_hotel_partner(uuid, uuid, numeric),
+  public.clear_hotel_partner(uuid),
+  public.set_tvt_fee(uuid, numeric),
+  public.set_hotel_code(uuid, text),
+  public.financial_analysis(date, date, uuid),
+  public.financial_trend(date, date, uuid),
+  public.financial_by_partner(date, date),
+  public.hotel_amounts(date, date)
   to authenticated;
 
 -- Nothing at all is readable without a login. (anon only: the service role keeps
@@ -1679,7 +1770,7 @@ commit;
 --
 -- This part runs after commit on purpose: storage.objects belongs to Supabase, so
 -- if your project refuses the policy below ("must be owner of table objects"), the
--- 20 tables and 22 functions above are already saved. In that case make the bucket
+-- 17 tables and 27 functions above are already saved. In that case make the bucket
 -- by hand instead: Storage > New bucket > name "hour-files", Public bucket OFF,
 -- then add the same policy from Storage > Policies.
 -- =====================================================================

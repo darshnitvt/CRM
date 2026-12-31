@@ -8,7 +8,7 @@ export default function AdminHistoryPage() {
     <>
       <PageHeader
         title="History"
-        description="Every change in the main tables, with the date, the time and who made it."
+        description="Every change, with the date, the time and what it was before."
       />
       <HistoryView scope="all" />
     </>

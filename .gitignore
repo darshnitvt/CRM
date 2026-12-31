@@ -21,3 +21,11 @@ Thumbs.db
 
 # Claude Code session files
 .claude/
+
+# The design package. 67 MB of zips plus the unpacked folder, and the prompt
+# that came with it says to keep it out of a public repository. It sits beside
+# web/ rather than inside it, so Next.js, TypeScript, the linter and the
+# Tailwind class scan never reach it and no design file can affect the build.
+tvt-crm-ui/
+docs/TVT-CRM-UI-package.zip
+docs/TVT-CRM-design-images.zip

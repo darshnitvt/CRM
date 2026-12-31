@@ -1,18 +1,32 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { rpc, type FinancialRow, type HotelAmountRow } from "@/lib/api/rpc";
 import { useAsync } from "@/hooks/use-async";
+import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { ErrorState, LoadingState } from "@/components/states";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { SetRateDialog } from "./set-rate-dialog";
-import { FeatureToggles } from "./feature-toggles";
-import { money, shortDate } from "@/lib/format";
+import { CopyCodeButton, HotelCodeDialog } from "./hotel-code-dialog";
+import { FinanceSettings } from "./finance-settings";
+import {
+  hours,
+  monthEnd,
+  monthLabel,
+  monthStart,
+  money,
+  percent,
+  shortDate,
+} from "@/lib/format";
 import type { Hotel, HotelOwner, HourlyRate, HotelStatus } from "@/lib/database.types";
 
 type Bundle = {
@@ -23,11 +37,77 @@ type Bundle = {
   devices: number;
 };
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+/** This month's hours and money for this one hotel, both from the database. */
+type MonthFigures = {
+  amounts: HotelAmountRow | null;
+  split: FinancialRow | null;
+};
+
+const PAD = "px-[clamp(16px,2.4vw,24px)]";
+
+const STACK_ROW =
+  "max-[621px]:grid max-[621px]:grid-cols-3 max-[621px]:gap-x-3 max-[621px]:gap-y-2.5 " +
+  "max-[621px]:border-t max-[621px]:border-[var(--line-table)] max-[621px]:px-4 max-[621px]:py-3.5";
+const STACK_NAME =
+  "max-[621px]:col-span-3 max-[621px]:border-0! max-[621px]:p-0! max-[621px]:text-left!";
+const STACK_CELL =
+  "max-[621px]:border-0! max-[621px]:p-0! max-[621px]:text-left! " +
+  "max-[621px]:before:block max-[621px]:before:text-[13px] max-[621px]:before:font-normal " +
+  "max-[621px]:before:text-[var(--text-muted)] max-[621px]:before:content-[attr(data-l)]";
+
+/** One of the four figures the design puts in a row above the panels. */
+function Tile({
+  label,
+  value,
+  note,
+  dark = false,
+}: {
+  label: string;
+  value: React.ReactNode;
+  note: React.ReactNode;
+  dark?: boolean;
+}) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b py-2.5 last:border-b-0">
-      <dt className="text-sm text-[var(--muted-foreground)]">{label}</dt>
-      <dd className="text-sm font-medium">{children}</dd>
+    <Card tone={dark ? "dark" : "surface"} className="rounded-[20px] px-5 py-4">
+      <span className={cn("block text-[13px]", dark ? "text-[var(--on-black-muted)]" : "text-[var(--text-muted)]")}>
+        {label}
+      </span>
+      <span className="block font-display text-[22px] font-semibold leading-tight tracking-[-0.02em] min-[621px]:text-[28px]">
+        {value}
+      </span>
+      <span className={cn("block text-[13px]", dark ? "text-[var(--on-black-muted)]" : "text-[var(--text-muted)]")}>
+        {note}
+      </span>
+    </Card>
+  );
+}
+
+/** One line of the design's "what this month gives" list: name, working, figure. */
+function Split({
+  label,
+  note,
+  value,
+}: {
+  label: string;
+  note: string;
+  value: string;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3 border-t border-[var(--line-table)] py-2.5">
+      <dt className="min-w-0">
+        {label}
+        <span className="block text-[13px] text-[var(--text-soft)]">{note}</span>
+      </dt>
+      <dd className="tabular m-0 flex-none font-semibold">{value}</dd>
+    </div>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <dt className="text-[13px] text-[var(--text-muted)]">{label}</dt>
+      <dd className="m-0 mt-0.5 font-semibold [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );
 }
@@ -60,6 +140,26 @@ export function HotelDetailClient({ hotelId }: { hotelId: string }) {
     };
   }, [hotelId]);
 
+  const month = monthStart();
+
+  /*
+    This month's hours, amount and split, all worked out by the database:
+    hotel_amounts knows which dated rate applied, and financial_analysis knows
+    the fee and the commission. Nothing here is multiplied in the browser.
+  */
+  const figures = useAsync<MonthFigures>(async () => {
+    const db = createClient();
+    const to = monthEnd(month);
+    const [amountRows, splitRows] = await Promise.all([
+      rpc.hotelAmounts(db, { from: month, to }),
+      rpc.financialAnalysis(db, { from: month, to, hotelId }),
+    ]);
+    return {
+      amounts: amountRows.find((r) => r.hotel_id === hotelId) ?? null,
+      split: splitRows.find((r) => r.hotel_id === hotelId) ?? null,
+    };
+  }, [hotelId, month]);
+
   async function changeStatus(status: HotelStatus) {
     const db = createClient();
     await db.from("hotels").update({ status }).eq("id", hotelId);
@@ -72,190 +172,280 @@ export function HotelDetailClient({ hotelId }: { hotelId: string }) {
 
   const { hotel, owners, rates, employees, devices } = data;
   const currentRate = rates.find((r) => !r.effective_to);
+  const owner = owners.find((o) => o.is_primary) ?? owners[0];
+  const thisMonth = figures.data?.amounts ?? null;
+  const split = figures.data?.split ?? null;
+  // One hotel, one currency; the figures carry their own, the record is the fallback.
+  const currency = thisMonth?.currency ?? split?.currency ?? hotel.currency;
+  const address =
+    [hotel.address_line, hotel.city, hotel.state, hotel.postal_code, hotel.country]
+      .filter(Boolean)
+      .join(", ") || "Not given";
 
   return (
     <>
-      <Link
-        href="/admin/hotels"
-        className="mb-4 inline-flex items-center gap-1.5 text-sm text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
-      >
-        <ArrowLeft className="size-4" aria-hidden />
-        All hotels
-      </Link>
-
       <PageHeader
         title={hotel.name}
-        description={`Hotel ID ${hotel.hotel_code} · joined ${shortDate(hotel.onboarded_on)}`}
+        description={[hotel.hotel_code, hotel.city].filter(Boolean).join(", ")}
         actions={
-          <Select
-            aria-label="Hotel status"
-            value={hotel.status}
-            onChange={(e) => changeStatus(e.target.value as HotelStatus)}
-            className="w-40"
-          >
-            <option value="active">Active</option>
-            <option value="suspended">Suspended</option>
-            <option value="closed">Closed</option>
-          </Select>
+          <Button asChild variant="outline">
+            <Link href="/admin/hotels">All hotels</Link>
+          </Button>
         }
       />
 
       {hotel.status !== "active" ? (
-        <div className="mb-5 rounded-lg border border-[var(--destructive)]/35 bg-[var(--destructive)]/8 px-4 py-3 text-sm text-[var(--destructive)]">
-          This hotel is {hotel.status}. All of its logins are blocked.
-        </div>
+        <Alert variant="warning" className="mb-[22px]">
+          <AlertDescription>
+            This hotel is {hotel.status}. All of its logins are blocked.
+          </AlertDescription>
+        </Alert>
       ) : null}
 
-      <div className="grid gap-5 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Hotel</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <dl>
-              <Row label="Hotel ID">
-                <span className="tabular font-mono text-xs">{hotel.hotel_code}</span>
-              </Row>
-              <Row label="Status">
-                <StatusBadge value={hotel.status} />
-              </Row>
-              <Row label="Phone">{hotel.phone || "—"}</Row>
-              <Row label="Email">{hotel.email || "—"}</Row>
-              <Row label="Address">
-                {[hotel.address_line, hotel.city, hotel.state, hotel.postal_code, hotel.country]
-                  .filter(Boolean)
-                  .join(", ") || "—"}
-              </Row>
-              <Row label="Currency">{hotel.currency}</Row>
-              <Row label="Login email">
-                {hotel.login_email || (
-                  <span className="text-[var(--muted-foreground)]">Not created</span>
-                )}
-              </Row>
-            </dl>
-          </CardContent>
-        </Card>
-
-        <div className="space-y-5">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Owner</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {owners.length === 0 ? (
-                <p className="text-sm text-[var(--muted-foreground)]">No owner recorded.</p>
-              ) : (
-                <dl>
-                  {owners.map((o) => (
-                    <Row key={o.id} label={o.is_primary ? "Primary owner" : "Owner"}>
-                      <span className="text-right">
-                        {o.full_name}
-                        {o.phone ? (
-                          <span className="block text-xs text-[var(--muted-foreground)]">
-                            {o.phone}
-                          </span>
-                        ) : null}
-                        {o.email ? (
-                          <span className="block text-xs text-[var(--muted-foreground)]">
-                            {o.email}
-                          </span>
-                        ) : null}
-                      </span>
-                    </Row>
-                  ))}
-                </dl>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">At a glance</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <dl>
-                <Row label="Employees">
-                  <Link
-                    href={`/admin/employees?hotel=${hotel.id}`}
-                    className="text-[var(--primary)] hover:underline"
-                  >
-                    {employees}
-                  </Link>
-                </Row>
-                <Row label="Devices">
-                  <Link
-                    href={`/admin/devices?hotel=${hotel.id}`}
-                    className="text-[var(--primary)] hover:underline"
-                  >
-                    {devices}
-                  </Link>
-                </Row>
-                <Row label="Amounts">
-                  <Link
-                    href={`/admin/amounts?hotel=${hotel.id}`}
-                    className="text-[var(--primary)] hover:underline"
-                  >
-                    Open
-                  </Link>
-                </Row>
-              </dl>
-            </CardContent>
-          </Card>
-        </div>
+      <div className="mb-[22px] grid grid-cols-2 gap-2.5 min-[901px]:grid-cols-4 min-[621px]:gap-3.5">
+        <Tile
+          dark
+          label={`${monthLabel(month)} so far`}
+          value={
+            figures.loading
+              ? "…"
+              : thisMonth
+                ? money(Number(thisMonth.amount), currency)
+                : "—"
+          }
+          note={thisMonth ? "Estimate until the month is locked" : "Nothing recorded yet"}
+        />
+        <Tile
+          label="Approved hours"
+          value={figures.loading ? "…" : thisMonth ? hours(thisMonth.approved_minutes) : "—"}
+          note={thisMonth ? `of ${hours(thisMonth.total_minutes)} recorded` : "No hours this month"}
+        />
+        <Tile
+          label="On the Minute app"
+          value={hotel.minute_app_users ?? "—"}
+          note={
+            hotel.employee_count == null
+              ? "Not given"
+              : `of ${hotel.employee_count} employees`
+          }
+        />
+        <Tile label="Device IDs" value={devices} note="Added for this hotel" />
       </div>
 
-      <FeatureToggles hotel={hotel} onDone={reload} />
+      <div className="grid items-start gap-[22px] min-[1121px]:grid-cols-[minmax(0,2.1fr)_minmax(0,1fr)]">
+        <div className="grid min-w-0 content-start gap-[22px]">
+          <Card className="p-[22px]">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <CardTitle>Details</CardTitle>
+              <StatusBadge value={hotel.status} />
+            </div>
 
-      <Card className="mt-5">
-        <CardHeader className="flex-row items-center justify-between gap-4">
-          <div>
-            <CardTitle className="text-base">Hourly rate</CardTitle>
-            <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-              What the CRM pays this hotel for one approved hour. Current rate:{" "}
+            <dl className="m-0 grid grid-cols-2 gap-x-5 gap-y-4 min-[621px]:grid-cols-3">
+              <Fact label="Hotel ID">
+                <span className="font-mono tracking-[0.04em]">{hotel.hotel_code}</span>
+              </Fact>
+              <Fact label="Owner">{owner?.full_name ?? "Not recorded"}</Fact>
+              <Fact label="Phone">{owner?.phone || hotel.phone || "Not given"}</Fact>
+              <Fact label="Email">
+                <span className="font-mono text-[13px]">
+                  {owner?.email || hotel.email || "Not given"}
+                </span>
+              </Fact>
+              <Fact label="Address">{address}</Fact>
+              <Fact label="Joined">{shortDate(hotel.onboarded_on)}</Fact>
+              <Fact label="Currency">{hotel.currency}</Fact>
+            </dl>
+
+            {owners.length > 1 ? (
+              <p className="mt-4 text-[14px] text-[var(--text-muted)]">
+                Other owners on file: {owners.filter((o) => o !== owner).map((o) => o.full_name).join(", ")}
+              </p>
+            ) : null}
+
+            {/*
+              The ID is given out by the database the moment the hotel is saved;
+              these two buttons are the only way it ever changes afterwards.
+            */}
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <HotelCodeDialog hotelId={hotel.id} code={hotel.hotel_code} onDone={reload} />
+              <CopyCodeButton code={hotel.hotel_code} />
+            </div>
+
+            <div className="mt-[18px] max-w-[260px]">
+              <Label htmlFor="hotel-status" className="mb-1">
+                Status
+              </Label>
+              <Select
+                id="hotel-status"
+                value={hotel.status}
+                onChange={(e) => changeStatus(e.target.value as HotelStatus)}
+              >
+                <option value="active">Active</option>
+                <option value="suspended">Suspended</option>
+                <option value="closed">Closed</option>
+              </Select>
+            </div>
+          </Card>
+
+          <Card className="p-[22px]">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <CardTitle>Hourly rate</CardTitle>
+            </div>
+            <p className="m-0">
+              What the CRM pays this hotel for one approved hour. Now:{" "}
               <strong>
                 {currentRate ? money(currentRate.hourly_rate, hotel.currency) : "not set"}
               </strong>
             </p>
-          </div>
-          <SetRateDialog hotelId={hotel.id} label="Set new rate" onDone={reload} />
-        </CardHeader>
-        <CardContent>
-          {rates.length === 0 ? (
-            <p className="text-sm text-[var(--muted-foreground)]">
-              No rate set yet. Hours cannot be turned into an amount until there is one.
+            <div className="mt-4">
+              <SetRateDialog
+                hotelId={hotel.id}
+                label="Set new rate"
+                onDone={reload}
+                full
+              />
+            </div>
+            <p className="mt-3 mb-0 text-[14px] text-[var(--text-muted)]">
+              An employee with an own rate keeps that rate.
             </p>
-          ) : (
-            <Table>
-              <THead>
-                <TR>
-                  <TH>Rate</TH>
-                  <TH>From</TH>
-                  <TH>To</TH>
-                  <TH>State</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {rates.map((r) => (
-                  <TR key={r.id}>
-                    <TD className="tabular font-medium">
-                      {money(r.hourly_rate, hotel.currency)}
-                    </TD>
-                    <TD>{shortDate(r.effective_from)}</TD>
-                    <TD>{r.effective_to ? shortDate(r.effective_to) : "—"}</TD>
-                    <TD>
-                      {r.effective_to ? (
-                        <span className="text-xs text-[var(--muted-foreground)]">Past</span>
-                      ) : (
-                        <StatusBadge value="active" />
-                      )}
-                    </TD>
+          </Card>
+
+          <Card className="overflow-hidden pb-0">
+            <div className={cn("mb-3 pt-[22px]", PAD)}>
+              <CardTitle>Rates over time</CardTitle>
+            </div>
+            {rates.length === 0 ? (
+              <p className={cn("pb-[22px] text-[var(--text-muted)]", PAD)}>
+                No rate set yet. Hours cannot be turned into an amount until there is one.
+              </p>
+            ) : (
+              <Table>
+                <THead className="max-[621px]:sr-only">
+                  <TR>
+                    <TH scope="col">Rate / hour</TH>
+                    <TH scope="col">From</TH>
+                    <TH scope="col">To</TH>
+                    <TH scope="col" className="text-left">
+                      For
+                    </TH>
                   </TR>
-                ))}
-              </TBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+                </THead>
+                <TBody>
+                  {rates.map((r) => (
+                    <TR key={r.id} className={STACK_ROW}>
+                      <TH scope="row" className={STACK_NAME}>
+                        {money(r.hourly_rate, hotel.currency)}
+                      </TH>
+                      <TD data-l="From" className={STACK_CELL}>
+                        {shortDate(r.effective_from)}
+                      </TD>
+                      <TD data-l="To" className={STACK_CELL}>
+                        {r.effective_to ? (
+                          shortDate(r.effective_to)
+                        ) : (
+                          <span className="text-[var(--text-muted)]">Today</span>
+                        )}
+                      </TD>
+                      <TD data-l="For" className={cn("text-left", STACK_CELL)}>
+                        Whole hotel
+                      </TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+            )}
+          </Card>
+        </div>
+
+        <div className="grid min-w-0 content-start gap-[22px]">
+          <FinanceSettings
+            hotelId={hotel.id}
+            feePct={Number(hotel.tvt_fee_pct ?? 0)}
+            onDone={reload}
+          />
+
+          <Card tone="grey" className="p-[22px]">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <CardTitle>What {monthLabel(month)} gives</CardTitle>
+              <Badge variant="quiet">Estimate</Badge>
+            </div>
+
+            {figures.loading ? (
+              <p className="m-0 text-[var(--text-soft)]">Working out this month&hellip;</p>
+            ) : figures.error ? (
+              <p className="m-0 text-[var(--text-soft)]">
+                This month&rsquo;s figures could not be loaded.
+              </p>
+            ) : !split ? (
+              <p className="m-0 text-[var(--text-soft)]">
+                Nothing has been recorded for this hotel this month.
+              </p>
+            ) : (
+              <dl className="m-0">
+                <Split
+                  label="Hotel earns"
+                  note={`${
+                    thisMonth
+                      ? hours(thisMonth.approved_minutes)
+                      : Number(split.approved_hours).toFixed(2)
+                  } approved hours${
+                    thisMonth?.hourly_rate != null
+                      ? ` x ${money(thisMonth.hourly_rate, currency)}`
+                      : ""
+                  }`}
+                  value={money(Number(split.hotel_amount), currency)}
+                />
+                <Split
+                  label="TVT fee"
+                  note={`${percent(Number(split.tvt_fee_pct))} of ${money(
+                    Number(split.hotel_amount),
+                    currency,
+                  )}`}
+                  value={money(Number(split.tvt_fee), currency)}
+                />
+                <Split
+                  label="Referral partner"
+                  note={
+                    split.partner_name
+                      ? `${split.partner_name} · ${percent(
+                          Number(split.commission_pct),
+                        )} of ${money(Number(split.hotel_amount), currency)}`
+                      : "No partner on this hotel"
+                  }
+                  value={money(Number(split.partner_commission), currency)}
+                />
+                <Split
+                  label="TVT keeps"
+                  note="Fee less commission"
+                  value={money(Number(split.tvt_net), currency)}
+                />
+              </dl>
+            )}
+
+            <p className="mt-3 mb-0 text-[14px] text-[var(--text-soft)]">
+              Every figure here is worked out in the database, in this hotel&rsquo;s own
+              currency.
+            </p>
+          </Card>
+
+          <Card tone="grey" className="p-[22px]">
+            <CardTitle className="mb-3">This hotel elsewhere</CardTitle>
+            <div className="grid gap-2.5">
+              <Button asChild variant="outline" className="w-full">
+                <Link href={`/admin/employees?hotel=${hotel.id}`}>
+                  Employees ({employees})
+                </Link>
+              </Button>
+              <Button asChild variant="outline" className="w-full">
+                <Link href={`/admin/devices?hotel=${hotel.id}`}>Devices ({devices})</Link>
+              </Button>
+              <Button asChild variant="outline" className="w-full">
+                <Link href={`/admin/amounts?hotel=${hotel.id}`}>Amounts</Link>
+              </Button>
+            </div>
+          </Card>
+        </div>
+      </div>
     </>
   );
 }

@@ -30,8 +30,12 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files. Every real one is ignored; the two .example files are committed,
+# because they are how someone new learns which values the app needs and which
+# belong only to the admin scripts.
 .env*
+!.env.local.example
+!.env.admin.local.example
 
 # vercel
 .vercel

@@ -9,12 +9,12 @@
 //   LOGIN_DOMAIN=tvtcrm.com \
 //   node scripts/setup_demo_logins.mjs
 //
-// It creates the Super Admin, the Niyojan login and one demo hotel, links
-// each login to its role, and prints the passwords ONCE. Nothing writes a
-// password to disk: copy them into a password manager straight away.
+// It creates the Super Admin login and one demo hotel to work with, and prints
+// the password ONCE. Nothing writes a password to disk: copy it into a password
+// manager straight away.
 //
-// To add or reset a single hotel login afterwards:
-//   node scripts/setup_demo_logins.mjs HTL-0002
+// There is one interface, so there is one login. Hotels and Niyojan do not sign
+// in: they are sent reports generated from the Reports screen.
 //
 // The secret key is admin access to the whole project. It belongs in your
 // shell for the length of this run and nowhere else - never in the website,
@@ -115,79 +115,51 @@ async function hotelByCode(code) {
   return data;
 }
 
-// ---------------------------------------------------------------- one hotel
-async function setUpHotel(hotel, rows) {
-  if (!hotel.login_email) {
-    await rpc("set_login_domain", { p_domain: DOMAIN });
-    hotel = await hotelByCode(hotel.hotel_code);
-  }
-  const user = await upsertLogin(hotel.login_email.toLowerCase(), hotel.name);
-  await link(user, "hotel_admin", {
-    hotelId: hotel.id,
-    fullName: hotel.name,
-    demo: true,
-    days: DAYS,
-  });
-  rows.push({
-    Login: `${hotel.hotel_code} (hotel)`,
-    Email: user.email,
-    Password: user.password,
-    Expires: `${DAYS} days`,
-  });
-  return hotel;
-}
-
 // ---------------------------------------------------------------------- run
-const only = process.argv[2];
 const rows = [];
 
-if (only) {
-  const hotel = await hotelByCode(only);
-  if (!hotel) die(`No hotel has the ID ${only.toUpperCase()}. Add it in the CRM first.`);
-  await setUpHotel(hotel, rows);
-} else {
-  // 1. The login domain, so every hotel and employee gets an email address.
-  await rpc("set_login_domain", { p_domain: DOMAIN });
+// 1. The login domain, so every hotel and employee gets an email address.
+await rpc("set_login_domain", { p_domain: DOMAIN });
 
-  // 2. The Super Admin. This one never expires.
-  const admin = await upsertLogin(`admin@${DOMAIN}`, "Super Admin");
-  await link(admin, "super_admin", { fullName: "Super Admin", demo: false, days: null });
-  rows.push({ Login: "Super Admin", Email: admin.email, Password: admin.password, Expires: "never" });
+// 2. The Super Admin: the only login there is.
+const admin = await upsertLogin(`admin@${DOMAIN}`, "Super Admin");
+await link(admin, "super_admin", { fullName: "Super Admin", demo: false, days: null });
+rows.push({ Login: "Super Admin", Email: admin.email, Password: admin.password, Expires: "never" });
 
-  // 3. Niyojan. IDs and hours only - no names, no amounts.
-  const niyojan = await upsertLogin(`niyojan@${DOMAIN}`, "Niyojan");
-  await link(niyojan, "niyojan", { fullName: "Niyojan", demo: true, days: DAYS });
-  rows.push({ Login: "Niyojan", Email: niyojan.email, Password: niyojan.password, Expires: `${DAYS} days` });
+// 3. One demo hotel with an hourly rate, so the screens have something to show.
+let hotel = (
+  await db
+    .from("hotels")
+    .select("id, hotel_code, name, login_email, currency")
+    .eq("name", HOTEL_NAME)
+    .maybeSingle()
+).data;
 
-  // 4. One demo hotel with an hourly rate, so the screens have something to show.
-  let hotel = (
-    await db
-      .from("hotels")
-      .select("id, hotel_code, name, login_email, currency")
-      .eq("name", HOTEL_NAME)
-      .maybeSingle()
-  ).data;
-
-  if (!hotel) {
-    const { data, error } = await db
-      .from("hotels")
-      .insert({ name: HOTEL_NAME, status: "active", email: `hello@${DOMAIN}` })
-      .select("id, hotel_code, name, login_email, currency")
-      .single();
-    if (error) die(`Could not create the demo hotel: ${error.message}`);
-    hotel = data;
-  }
-
-  hotel = await setUpHotel(hotel, rows);
-  await rpc("set_hourly_rate", { p_hotel_id: hotel.id, p_rate: HOTEL_RATE });
+if (!hotel) {
+  const { data, error } = await db
+    .from("hotels")
+    .insert({
+      name: HOTEL_NAME,
+      status: "active",
+      email: `hello@${DOMAIN}`,
+      employee_count: 12,
+      minute_app_users: 8,
+    })
+    .select("id, hotel_code, name, login_email, currency")
+    .single();
+  if (error) die(`Could not create the demo hotel: ${error.message}`);
+  hotel = data;
 }
+
+await rpc("set_hourly_rate", { p_hotel_id: hotel.id, p_rate: HOTEL_RATE });
+await rpc("set_login_domain", { p_domain: DOMAIN });
 
 // -------------------------------------------------------------------- print
 console.log(`\n  Logins created on ${URL}\n`);
 console.table(rows);
 console.log(`
-  These passwords are shown once and are stored nowhere. Copy them into a
-  password manager now.
+  This password is shown once and is stored nowhere. Copy it into a password
+  manager now.
 
   Next:
     1. Authentication > Sign In / Providers: turn OFF "Allow new users to sign up".

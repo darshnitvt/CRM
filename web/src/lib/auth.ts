@@ -10,7 +10,6 @@ import {
 } from "@/lib/access";
 import { ROLE_HOME, isUserRole, type UserRole } from "@/lib/roles";
 import { isSupabaseConfigured } from "@/lib/env";
-import { isOn, type Feature } from "@/lib/features";
 
 export type Session = { profile: AccessProfile; hotel: AccessHotel | null };
 
@@ -47,7 +46,7 @@ export async function loadAccess(): Promise<AccessResult | null> {
 
   const { data: row } = await supabase
     .from("profiles")
-    .select("id, role, full_name, hotel_id, is_demo, is_active, access_expires_at")
+    .select("id, role, full_name, is_demo, is_active, access_expires_at")
     .eq("id", user.id)
     .maybeSingle();
 
@@ -59,24 +58,13 @@ export async function loadAccess(): Promise<AccessResult | null> {
     id: row.id,
     role: row.role,
     full_name: row.full_name,
-    hotel_id: row.hotel_id,
     is_demo: row.is_demo,
     is_active: row.is_active,
     access_expires_at: row.access_expires_at,
   };
 
-  let hotel: AccessHotel | null = null;
-  if (profile.role === "hotel_admin" && profile.hotel_id) {
-    const { data: h } = await supabase
-      .from("hotels")
-      // One string literal, not a built-up one: supabase-js reads this at type level.
-      .select("id, hotel_code, name, status, feature_hours, feature_amounts, feature_performance, feature_tickets, feature_history")
-      .eq("id", profile.hotel_id)
-      .maybeSingle();
-    if (h) hotel = h as AccessHotel;
-  }
-
-  return evaluateAccess(profile, hotel);
+  // No login belongs to a hotel now, so there is no hotel to load.
+  return evaluateAccess(profile, null);
 }
 
 /**
@@ -95,17 +83,4 @@ export async function requireRole(role: UserRole): Promise<Session> {
   }
 
   return { profile: result.profile, hotel: result.hotel };
-}
-
-/**
- * For a hotel screen the Super Admin can switch off. Sends the hotel back to its
- * own dashboard rather than showing an empty page, and leaves the Super Admin and
- * Niyojan alone, since the switches are per hotel.
- */
-export async function requireFeature(role: UserRole, feature: Feature): Promise<Session> {
-  const session = await requireRole(role);
-  if (session.hotel && !isOn(session.hotel, feature)) {
-    redirect(`${ROLE_HOME[role]}?off=${feature}`);
-  }
-  return session;
 }

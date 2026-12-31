@@ -23,7 +23,7 @@ export function MonthNav({
       >
         <ChevronLeft />
       </Button>
-      <div className="min-w-40 text-center text-sm font-medium">{monthLabel(month)}</div>
+      <div className="min-w-40 text-center font-semibold">{monthLabel(month)}</div>
       <Button
         variant="outline"
         size="icon"

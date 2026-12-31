@@ -2,11 +2,14 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Download, Loader2, Upload } from "lucide-react";
+import { Check, Download, FileSpreadsheet, Loader2, Upload } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { rpc, type EmployeeIngestResult } from "@/lib/api/rpc";
 import { useAsync } from "@/hooks/use-async";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
+import { PageHeader } from "@/components/page-header";
+import { Card, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
@@ -15,6 +18,35 @@ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { parseEmployeeFile, type ParsedEmployeeFile } from "@/lib/import/employees";
 
 type Hotel = { id: string; hotel_code: string; name: string };
+
+/** One line of the file as the check table shows it. */
+type Checked = {
+  line: number;
+  name: string;
+  job: string;
+  ready: boolean;
+  reason: string | null;
+};
+
+const PAD = "px-[clamp(16px,2.4vw,24px)]";
+
+const STACK_ROW =
+  "max-[621px]:grid max-[621px]:grid-cols-3 max-[621px]:gap-x-3 max-[621px]:gap-y-2.5 " +
+  "max-[621px]:border-t max-[621px]:border-[var(--line-table)] max-[621px]:px-4 max-[621px]:py-3.5";
+const STACK_NAME =
+  "max-[621px]:col-span-3 max-[621px]:border-0! max-[621px]:p-0! max-[621px]:text-left!";
+const STACK_CELL =
+  "max-[621px]:border-0! max-[621px]:p-0! max-[621px]:text-left! " +
+  "max-[621px]:before:block max-[621px]:before:text-[13px] max-[621px]:before:font-normal " +
+  "max-[621px]:before:text-[var(--text-muted)] max-[621px]:before:content-[attr(data-l)]";
+const STACK_WIDE = "max-[621px]:col-span-3";
+
+/** Reads a cell out of a rejected line without trusting its shape. */
+function cell(payload: Record<string, unknown>, key: string): string {
+  const value = payload[key];
+  if (value == null) return "";
+  return String(value).trim();
+}
 
 export function EmployeeImportClient() {
   const [hotelId, setHotelId] = React.useState("");
@@ -62,30 +94,236 @@ export function EmployeeImportClient() {
   }
 
   const hotel = (hotels.data ?? []).find((h) => h.id === hotelId);
-  const ready = parsed && parsed.rows.length > 0 && hotelId && !sending;
+  const ready = Boolean(parsed && parsed.rows.length > 0 && hotelId && !sending);
+
+  /* Every line of the file in its own order, taken and not taken together. */
+  const checked: Checked[] = React.useMemo(() => {
+    if (!parsed) return [];
+    const taken: Checked[] = parsed.rows.map(({ line, row }) => ({
+      line,
+      name: row.full_name,
+      job: row.job_title ?? "",
+      ready: true,
+      reason: null,
+    }));
+    const left: Checked[] = parsed.errors.map((e) => ({
+      line: e.line,
+      name: cell(e.payload, "full_name"),
+      job: cell(e.payload, "job_title"),
+      ready: false,
+      reason: e.reason,
+    }));
+    return [...taken, ...left].sort((a, b) => a.line - b.line);
+  }, [parsed]);
 
   return (
-    <div className="space-y-5">
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">The file</CardTitle>
-          <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-            First row headers, one employee per row. <strong>Name</strong> is the only column that
-            must be there; Phone, Email, Job title and Joined on are read when present and ignored
-            when not. Common spellings are understood, so &quot;Staff name&quot;, &quot;Mobile&quot;
-            and &quot;Designation&quot; all work.
-          </p>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <Button asChild variant="outline" size="sm">
-            <a href="/employees_upload_template.csv" download>
-              <Download /> Template
-            </a>
+    <>
+      <PageHeader
+        title="Import employees"
+        description={
+          parsed
+            ? `${parsed.file.name}: ${parsed.rows.length} ready, ${parsed.errors.length} cannot be taken`
+            : "One CSV or Excel file per hotel. The CRM IDs are made here, not read from the file."
+        }
+        actions={
+          <Button asChild variant="outline">
+            <Link href="/admin/employees">All employees</Link>
           </Button>
+        }
+      />
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="hotel">Which hotel</Label>
+      {error ? (
+        <Alert variant="destructive" className="mb-[22px]">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      <div className="grid items-start gap-[22px] min-[1121px]:grid-cols-[minmax(0,2.1fr)_minmax(0,1fr)]">
+        <div className="grid min-w-0 content-start gap-[22px]">
+          {parsed ? (
+            <Card className="overflow-hidden pb-0">
+              <div
+                className={cn(
+                  "mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-[22px]",
+                  PAD,
+                )}
+              >
+                <CardTitle>Check before you import</CardTitle>
+                <span className="text-[13px] text-[var(--text-muted)]">{parsed.file.name}</span>
+              </div>
+
+              {parsed.skippedReason ? (
+                <div className={cn("pb-3", PAD)}>
+                  <Alert variant="info">
+                    <AlertDescription>{parsed.skippedReason}</AlertDescription>
+                  </Alert>
+                </div>
+              ) : null}
+
+              <Table>
+                <THead className="max-[621px]:sr-only">
+                  <TR>
+                    <TH scope="col">Line</TH>
+                    <TH scope="col" className="text-left">
+                      Name
+                    </TH>
+                    <TH scope="col" className="text-left">
+                      Job
+                    </TH>
+                    <TH scope="col">Result</TH>
+                    <TH scope="col" className="text-left">
+                      Reason
+                    </TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {checked.slice(0, 50).map((c) => (
+                    <TR key={`${c.line}-${c.ready ? "ok" : "no"}`} className={STACK_ROW}>
+                      <TH scope="row" className={STACK_NAME}>
+                        Line {c.line}
+                      </TH>
+                      <TD data-l="Name" className={cn("text-left", STACK_CELL)}>
+                        {c.name || <span className="text-[var(--text-muted)]">Empty</span>}
+                      </TD>
+                      <TD data-l="Job" className={cn("text-left", STACK_CELL)}>
+                        {c.job || <span className="text-[var(--text-muted)]">—</span>}
+                      </TD>
+                      <TD data-l="Result" className={STACK_CELL}>
+                        <Badge variant={c.ready ? "normal" : "attention"}>
+                          {c.ready ? "Ready" : "Not taken"}
+                        </Badge>
+                      </TD>
+                      <TD
+                        data-l="Reason"
+                        className={cn(
+                          "text-left whitespace-normal",
+                          STACK_CELL,
+                          STACK_WIDE,
+                        )}
+                      >
+                        {c.reason ? (
+                          <span className="font-semibold text-[var(--red-dark)]">{c.reason}</span>
+                        ) : (
+                          <span className="text-[var(--text-muted)]">None</span>
+                        )}
+                      </TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+
+              {checked.length > 50 ? (
+                <p className={cn("pt-3 text-[14px] text-[var(--text-muted)]", PAD)}>
+                  Showing the first 50 of {checked.length} lines. Every ready line is imported.
+                </p>
+              ) : null}
+
+              <div
+                className={cn(
+                  "mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t border-[var(--line-table)] py-3.5",
+                  PAD,
+                )}
+              >
+                <span className="text-[14px] text-[var(--text-muted)]">
+                  {parsed.rows.length} {parsed.rows.length === 1 ? "line is" : "lines are"} ready,{" "}
+                  {parsed.errors.length} cannot be taken.
+                  {hotelId ? "" : " Choose a hotel first."}
+                </span>
+                <Button onClick={send} disabled={!ready} className="max-[621px]:w-full">
+                  {sending ? <Loader2 className="animate-spin" /> : <Check aria-hidden />}
+                  Import {parsed.rows.length}{" "}
+                  {parsed.rows.length === 1 ? "employee" : "employees"}
+                  {hotel ? ` to ${hotel.hotel_code}` : ""}
+                </Button>
+              </div>
+            </Card>
+          ) : (
+            <Card className="p-[22px]">
+              <CardTitle className="mb-3">The file</CardTitle>
+              <p className="m-0 text-[var(--text-soft)]">
+                First row headers, one employee per row. <strong>Name</strong> is the only column
+                that must be there; Phone, Email, Job title and Joined on are read when present
+                and ignored when not. Common spellings are understood, so &quot;Staff name&quot;,
+                &quot;Mobile&quot; and &quot;Designation&quot; all work.
+              </p>
+              <p className="mt-3 mb-0 text-[14px] text-[var(--text-muted)]">
+                Nothing is saved until you have seen every line and its reason.
+              </p>
+            </Card>
+          )}
+
+          {result ? (
+            <Card className="overflow-hidden pb-0">
+              <div className={cn("mb-3 pt-[22px]", PAD)}>
+                <CardTitle>
+                  {result.rows_saved} added
+                  {result.rows_skipped > 0 ? `, ${result.rows_skipped} already here` : ""}
+                  {result.rows_failed > 0 ? `, ${result.rows_failed} failed` : ""}
+                </CardTitle>
+                <p className="mt-1 mb-0 text-[14px] text-[var(--text-muted)]">
+                  New employees start as <strong>waiting for approval</strong>. Approve them on
+                  the{" "}
+                  <Link href="/admin/employees">employees screen</Link> before their hours can be
+                  recorded.
+                </p>
+              </div>
+
+              {result.added.length > 0 ? (
+                <Table>
+                  <THead className="max-[621px]:sr-only">
+                    <TR>
+                      <TH scope="col">CRM ID</TH>
+                      <TH scope="col" className="text-left">
+                        Name
+                      </TH>
+                    </TR>
+                  </THead>
+                  <TBody>
+                    {result.added.map((a) => (
+                      <TR key={a.employee_code} className={STACK_ROW}>
+                        <TH
+                          scope="row"
+                          className={cn("font-mono text-[13px]", STACK_NAME)}
+                        >
+                          {a.employee_code}
+                        </TH>
+                        <TD data-l="Name" className={cn("text-left", STACK_CELL)}>
+                          {a.full_name}
+                        </TD>
+                      </TR>
+                    ))}
+                  </TBody>
+                </Table>
+              ) : null}
+
+              {result.problems.length > 0 ? (
+                <div className={cn("pt-3 pb-[22px]", PAD)}>
+                  <h3 className="mb-2 text-[15px] font-semibold text-[var(--red-dark)]">
+                    Not added
+                  </h3>
+                  <ul className="m-0 grid list-none gap-1 p-0 text-[14px] text-[var(--text-muted)]">
+                    {result.problems.map((p, i) => (
+                      <li key={i}>
+                        {String(p.row.full_name ?? "(no name)")}: {p.reason}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <div className="pb-[22px]" />
+              )}
+            </Card>
+          ) : null}
+        </div>
+
+        <Card tone="grey" className="p-[22px]">
+          <CardTitle className="mb-3">Add many at once</CardTitle>
+
+          <div className="grid gap-3.5">
+            <div>
+              <Label htmlFor="hotel" className="mb-1">
+                Hotel
+              </Label>
               <Select
                 id="hotel"
                 value={hotelId}
@@ -99,168 +337,48 @@ export function EmployeeImportClient() {
                   </option>
                 ))}
               </Select>
-              <p className="text-xs text-[var(--muted-foreground)]">
+              <p className="mt-1 text-[14px] text-[var(--text-soft)]">
                 Every employee in the file joins this hotel.
               </p>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="file">The file</Label>
-              <input
-                id="file"
-                ref={inputRef}
-                type="file"
-                accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls"
-                onChange={onPick}
-                className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-[var(--border)] file:bg-[var(--muted)] file:px-3 file:py-1.5 file:text-sm"
-              />
+            <input
+              id="file"
+              ref={inputRef}
+              type="file"
+              accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls"
+              onChange={onPick}
+              tabIndex={-1}
+              aria-hidden
+              className="sr-only"
+            />
+
+            <div className="grid gap-2.5">
+              <Button onClick={() => inputRef.current?.click()}>
+                <FileSpreadsheet aria-hidden />
+                Choose spreadsheet
+              </Button>
+              <Button asChild variant="outline">
+                <a href="/employees_upload_template.csv" download>
+                  <Download aria-hidden />
+                  Download template
+                </a>
+              </Button>
             </div>
+
+            {parsed ? (
+              <p className="m-0 flex items-center gap-2 text-[14px] text-[var(--text-soft)]">
+                <Upload className="size-4 flex-none" aria-hidden />
+                <span className="[overflow-wrap:anywhere]">{parsed.file.name}</span>
+              </p>
+            ) : null}
           </div>
-        </CardContent>
-      </Card>
 
-      {error ? (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
-
-      {parsed ? (
-        <Card>
-          <CardHeader className="flex-row items-center justify-between gap-4">
-            <div>
-              <CardTitle className="text-base">
-                {parsed.file.name}: {parsed.rows.length} to add
-                {parsed.errors.length > 0 ? `, ${parsed.errors.length} to fix` : ""}
-              </CardTitle>
-              <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-                Nothing has been saved yet. Check the names, then add them
-                {hotel ? ` to ${hotel.hotel_code}` : ""}.
-              </p>
-            </div>
-            <Button onClick={send} disabled={!ready}>
-              {sending ? <Loader2 className="animate-spin" /> : <Upload />}
-              Add {parsed.rows.length} employee{parsed.rows.length === 1 ? "" : "s"}
-            </Button>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {parsed.skippedReason ? (
-              <Alert>
-                <AlertDescription>{parsed.skippedReason}</AlertDescription>
-              </Alert>
-            ) : null}
-
-            {parsed.rows.length > 0 ? (
-              <Table>
-                <THead>
-                  <TR>
-                    <TH>Line</TH>
-                    <TH>Name</TH>
-                    <TH>Job title</TH>
-                    <TH>Phone</TH>
-                    <TH>Email</TH>
-                    <TH>Joined</TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {parsed.rows.slice(0, 50).map(({ line, row }) => (
-                    <TR key={line}>
-                      <TD className="tabular text-[var(--muted-foreground)]">{line}</TD>
-                      <TD className="font-medium">{row.full_name}</TD>
-                      <TD>{row.job_title ?? "—"}</TD>
-                      <TD>{row.phone ?? "—"}</TD>
-                      <TD>{row.email ?? "—"}</TD>
-                      <TD>{row.joined_on ?? "—"}</TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
-            ) : null}
-
-            {parsed.rows.length > 50 ? (
-              <p className="text-xs text-[var(--muted-foreground)]">
-                Showing the first 50 of {parsed.rows.length}. All of them will be added.
-              </p>
-            ) : null}
-
-            {parsed.errors.length > 0 ? (
-              <div>
-                <h3 className="mb-2 text-sm font-medium text-[var(--destructive)]">
-                  These rows will be left out
-                </h3>
-                <Table>
-                  <THead>
-                    <TR>
-                      <TH>Line</TH>
-                      <TH>Why</TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {parsed.errors.map((e) => (
-                      <TR key={`${e.line}-${e.reason}`}>
-                        <TD className="tabular text-[var(--muted-foreground)]">{e.line}</TD>
-                        <TD>{e.reason}</TD>
-                      </TR>
-                    ))}
-                  </TBody>
-                </Table>
-              </div>
-            ) : null}
-          </CardContent>
+          <p className="mt-3 mb-0 text-[14px] text-[var(--text-soft)]">
+            You see every line and its reason before anything is saved.
+          </p>
         </Card>
-      ) : null}
-
-      {result ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">
-              {result.rows_saved} added
-              {result.rows_skipped > 0 ? `, ${result.rows_skipped} already here` : ""}
-              {result.rows_failed > 0 ? `, ${result.rows_failed} failed` : ""}
-            </CardTitle>
-            <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-              New employees start as <strong>pending</strong>. Approve them on the{" "}
-              <Link href="/admin/employees" className="text-[var(--primary)] hover:underline">
-                employees screen
-              </Link>{" "}
-              before their hours can be recorded.
-            </p>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {result.added.length > 0 ? (
-              <Table>
-                <THead>
-                  <TR>
-                    <TH>CRM ID</TH>
-                    <TH>Name</TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {result.added.map((a) => (
-                    <TR key={a.employee_code}>
-                      <TD className="tabular font-mono text-xs">{a.employee_code}</TD>
-                      <TD>{a.full_name}</TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
-            ) : null}
-
-            {result.problems.length > 0 ? (
-              <div>
-                <h3 className="mb-2 text-sm font-medium text-[var(--destructive)]">Not added</h3>
-                <ul className="space-y-1 text-sm">
-                  {result.problems.map((p, i) => (
-                    <li key={i} className="text-[var(--muted-foreground)]">
-                      {String(p.row.full_name ?? "(no name)")}: {p.reason}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-      ) : null}
-    </div>
+      </div>
+    </>
   );
 }

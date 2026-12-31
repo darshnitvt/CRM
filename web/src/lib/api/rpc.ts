@@ -3,8 +3,6 @@ import type {
   ApprovalStatus,
   EmployeeStatus,
   MonthStatus,
-  TicketPriority,
-  TicketStatus,
 } from "@/lib/database.types";
 
 /**
@@ -110,38 +108,6 @@ export type HotelPerformanceRow = {
   previous_amount: number | null;
 };
 
-export type NiyojanRecordingRow = {
-  hotel_code: string;
-  employee_code: string;
-  device_code: string | null;
-  work_date: string;
-  total_hours: number;
-  approved_hours: number | null;
-  approval_status: ApprovalStatus;
-};
-
-export type NiyojanIdRow = {
-  hotel_code: string;
-  employee_code: string | null;
-  device_code: string | null;
-};
-
-export type NiyojanTicketRow = {
-  id: string;
-  ticket_no: number;
-  subject: string;
-  /** For a forwarded ticket this is the Super Admin's safe note, never the hotel's words. */
-  description: string;
-  category: string;
-  status: TicketStatus;
-  priority: TicketPriority;
-  is_forwarded: boolean;
-  hotel_code: string | null;
-  employee_code: string | null;
-  device_code: string | null;
-  created_at: string;
-};
-
 export type SuperAdminDashboard = {
   period_month: string;
   hotels: number;
@@ -149,34 +115,7 @@ export type SuperAdminDashboard = {
   total_minutes: number;
   approved_minutes: number;
   amount: number;
-  open_tickets: number;
   import_errors: number;
-};
-
-export type HotelDashboard = {
-  period_month: string;
-  employees: number;
-  total_minutes: number;
-  approved_minutes: number;
-  approval_rate: number;
-  amount: number;
-  currency: string;
-  is_final: boolean;
-  open_tickets: number;
-};
-
-export type NiyojanDashboard = {
-  period_month: string;
-  hotels: number;
-  employees: number;
-  total_hours: number;
-  approved_hours: number;
-  open_tickets: number;
-  by_hotel: Array<{
-    hotel_code: string;
-    total_hours: number;
-    approved_hours: number;
-  }>;
 };
 
 export type IngestResult = {
@@ -207,7 +146,120 @@ async function call<T>(promise: PromiseLike<{ data: unknown; error: { message: s
   return data as T;
 }
 
+export type ReportIdRow = {
+  work_date: string;
+  hotel_code: string;
+  employee_code: string;
+  device_code: string | null;
+  total_hours: number;
+  approved_hours: number;
+};
+
+export type ReportHoursRow = {
+  work_date: string;
+  hotel_id: string;
+  hotel_code: string;
+  hotel_name: string;
+  employees: number;
+  total_hours: number;
+  approved_hours: number;
+  approval_rate: number;
+};
+
+// ---------- Financial analysis ----------
+//
+// One hotel's money, split three ways. The split itself is computed in the
+// database (financial_analysis and financial_trend) so that this file, the
+// charts, the tables and the exports can never disagree about it.
+
+export type FinancialRow = {
+  hotel_id: string;
+  hotel_code: string;
+  hotel_name: string;
+  currency: string;
+  approved_hours: number;
+  /** What the hotel earns: approved hours x its hourly rate. */
+  hotel_amount: number;
+  tvt_fee_pct: number;
+  /** What TVT charges on that amount. */
+  tvt_fee: number;
+  partner_id: string | null;
+  partner_code: string | null;
+  partner_name: string | null;
+  commission_pct: number;
+  /** What the referral partner takes, out of TVT's fee. */
+  partner_commission: number;
+  /** tvt_fee - partner_commission. */
+  tvt_net: number;
+};
+
+export type FinancialTrendRow = {
+  period_month: string;
+  hotel_amount: number;
+  tvt_fee: number;
+  partner_commission: number;
+  tvt_net: number;
+};
+
+export type PartnerTotalRow = {
+  partner_id: string;
+  partner_code: string;
+  partner_name: string;
+  hotels: number;
+  hotel_amount: number;
+  commission: number;
+};
+
+export type ReferralPartnerRow = {
+  partner_id: string;
+  partner_code: string;
+  name: string;
+  contact_name: string | null;
+  email: string | null;
+  phone: string | null;
+  is_active: boolean;
+  hotels: number;
+};
+
+export type HotelAmountRow = {
+  hotel_id: string;
+  hotel_code: string;
+  hotel_name: string;
+  city: string | null;
+  currency: string;
+  status: "active" | "suspended" | "closed";
+  employees: number;
+  hourly_rate: number | null;
+  total_minutes: number;
+  approved_minutes: number;
+  approval_rate: number;
+  amount: number;
+  /** Calendar months inside the period that are already locked. */
+  locked_months: number;
+  total_months: number;
+};
+
 export const rpc = {
+  /** IDs and hours only. This is what Niyojan is sent; it carries no names. */
+  reportIds: (db: DB, args: { from: string; to: string; hotelId?: string | null }) =>
+    call<ReportIdRow[]>(
+      db.rpc("report_ids", {
+        p_from: args.from,
+        p_to: args.to,
+        p_hotel_id: args.hotelId ?? null,
+      }),
+    ),
+
+  /** Total hours, approved hours and the date, per hotel per day. */
+  reportHours: (db: DB, args: { from: string; to: string; hotelId?: string | null }) =>
+    call<ReportHoursRow[]>(
+      db.rpc("report_hours", {
+        p_from: args.from,
+        p_to: args.to,
+        p_hotel_id: args.hotelId ?? null,
+      }),
+    ),
+
   employeeRates: (db: DB, hotelId: string) =>
     call<EmployeeRateRow[]>(db.rpc("employee_rates", { p_hotel_id: hotelId })),
 
@@ -299,61 +351,90 @@ export const rpc = {
   performanceByHotel: (db: DB, month: string) =>
     call<HotelPerformanceRow[]>(db.rpc("performance_by_hotel", { p_month: month })),
 
-  forwardTicket: (db: DB, args: { ticketId: string; note: string }) =>
-    call<null>(db.rpc("forward_ticket", { p_ticket_id: args.ticketId, p_note: args.note })),
+  // ---------- Financial analysis ----------
 
-  niyojanRecordings: (
-    db: DB,
-    args: {
-      from: string;
-      to: string;
-      hotelCode?: string | null;
-      employeeCode?: string | null;
-      deviceCode?: string | null;
-    },
-  ) =>
-    call<NiyojanRecordingRow[]>(
-      db.rpc("niyojan_recordings", {
+  /** One row per hotel: hotel money, TVT fee, partner commission, TVT net. */
+  financialAnalysis: (db: DB, args: { from: string; to: string; hotelId?: string | null }) =>
+    call<FinancialRow[]>(
+      db.rpc("financial_analysis", {
         p_from: args.from,
         p_to: args.to,
-        p_hotel_code: args.hotelCode ?? null,
-        p_employee_code: args.employeeCode ?? null,
-        p_device_code: args.deviceCode ?? null,
+        p_hotel_id: args.hotelId ?? null,
       }),
     ),
 
-  niyojanIds: (db: DB) => call<NiyojanIdRow[]>(db.rpc("niyojan_ids")),
+  /** The same three numbers month by month. */
+  financialTrend: (db: DB, args: { from: string; to: string; hotelId?: string | null }) =>
+    call<FinancialTrendRow[]>(
+      db.rpc("financial_trend", {
+        p_from: args.from,
+        p_to: args.to,
+        p_hotel_id: args.hotelId ?? null,
+      }),
+    ),
 
-  niyojanTickets: (db: DB) => call<NiyojanTicketRow[]>(db.rpc("niyojan_tickets")),
+  /** What each referral partner earned, across all of their hotels. */
+  financialByPartner: (db: DB, args: { from: string; to: string }) =>
+    call<PartnerTotalRow[]>(
+      db.rpc("financial_by_partner", { p_from: args.from, p_to: args.to }),
+    ),
 
-  niyojanRaiseTicket: (
+  referralPartners: (db: DB) =>
+    call<ReferralPartnerRow[]>(db.rpc("referral_partner_list")),
+
+  saveReferralPartner: (
     db: DB,
     args: {
-      subject: string;
-      description: string;
-      category?: string;
-      hotelCode?: string | null;
-      employeeCode?: string | null;
-      deviceCode?: string | null;
+      name: string;
+      id?: string | null;
+      contactName?: string | null;
+      email?: string | null;
+      phone?: string | null;
+      isActive?: boolean;
+      notes?: string | null;
     },
   ) =>
     call<string>(
-      db.rpc("niyojan_raise_ticket", {
-        p_subject: args.subject,
-        p_description: args.description,
-        p_category: args.category ?? "other",
-        p_hotel_code: args.hotelCode ?? null,
-        p_employee_code: args.employeeCode ?? null,
-        p_device_code: args.deviceCode ?? null,
+      db.rpc("save_referral_partner", {
+        p_name: args.name,
+        p_id: args.id ?? null,
+        p_contact_name: args.contactName ?? null,
+        p_email: args.email ?? null,
+        p_phone: args.phone ?? null,
+        p_is_active: args.isActive ?? true,
+        p_notes: args.notes ?? null,
       }),
     ),
 
+  setHotelPartner: (db: DB, args: { hotelId: string; partnerId: string; commissionPct: number }) =>
+    call<null>(
+      db.rpc("set_hotel_partner", {
+        p_hotel_id: args.hotelId,
+        p_partner_id: args.partnerId,
+        p_commission_pct: args.commissionPct,
+      }),
+    ),
+
+  clearHotelPartner: (db: DB, hotelId: string) =>
+    call<null>(db.rpc("clear_hotel_partner", { p_hotel_id: hotelId })),
+
+  setTvtFee: (db: DB, args: { hotelId: string; pct: number }) =>
+    call<null>(db.rpc("set_tvt_fee", { p_hotel_id: args.hotelId, p_pct: args.pct })),
+
+  /**
+   * Change a hotel's ID. The database generates TVT-SERY-2501 on insert; this is
+   * the only way to replace it. set_hotel_code checks the shape, that no other
+   * hotel holds the code, and that no other hotel holds its four letters, so a
+   * clash comes back as an error rather than overwriting anything. It returns
+   * the code as stored, which is upper-cased and trimmed.
+   */
+  setHotelCode: (db: DB, args: { hotelId: string; code: string }) =>
+    call<string>(db.rpc("set_hotel_code", { p_hotel_id: args.hotelId, p_code: args.code })),
+
+  /** Every hotel's hours and money over any period, for the Amounts list. */
+  hotelAmounts: (db: DB, args: { from: string; to: string }) =>
+    call<HotelAmountRow[]>(db.rpc("hotel_amounts", { p_from: args.from, p_to: args.to })),
+
   dashboardSuperAdmin: (db: DB, month: string) =>
     call<SuperAdminDashboard>(db.rpc("dashboard_super_admin", { p_month: month })),
-
-  dashboardHotel: (db: DB, month: string) =>
-    call<HotelDashboard>(db.rpc("dashboard_hotel", { p_month: month })),
-
-  dashboardNiyojan: (db: DB, month: string) =>
-    call<NiyojanDashboard>(db.rpc("dashboard_niyojan", { p_month: month })),
 };

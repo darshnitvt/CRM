@@ -1,5 +1,5 @@
 /**
- * Types for the 20 tables and 13 enum types in section 7 of the
+ * Types for the 17 tables and 8 enum types in section 7 of the
  * Final Documentation.
  *
  * Replace this file with `supabase gen types typescript` output once the
@@ -8,7 +8,8 @@
  */
 
 // ---------- 7.9 Fixed value lists ----------
-export type UserRoleEnum = "super_admin" | "hotel_admin" | "niyojan";
+/** One interface, one role. Hotels and Niyojan receive report files instead. */
+export type UserRoleEnum = "super_admin";
 export type HotelStatus = "active" | "suspended" | "closed";
 export type EmployeeStatus = "pending" | "active" | "inactive";
 export type DeviceStatus = "available" | "assigned" | "faulty" | "retired";
@@ -16,19 +17,6 @@ export type RecordingSource = "api" | "upload" | "manual";
 export type ImportSource = "api" | "file" | "folder";
 export type ImportStatus = "running" | "done" | "partial" | "failed" | "skipped";
 export type MonthStatus = "open" | "locked";
-export type TicketSource = "hotel" | "niyojan" | "super_admin";
-export type TicketStatus = "open" | "in_progress" | "waiting" | "resolved" | "closed";
-export type TicketPriority = "low" | "normal" | "high" | "urgent";
-export type MessageVisibility = "internal" | "hotel" | "niyojan";
-
-export type TicketCategory =
-  | "hours"
-  | "ids"
-  | "amounts"
-  | "device"
-  | "login"
-  | "other";
-
 export type ApprovalStatus = "pending" | "approved" | "partial" | "rejected";
 
 // ---------- Module A ----------
@@ -41,6 +29,9 @@ export type AppSettings = {
 export type Hotel = {
   id: string;
   hotel_no: number;
+  /** The hotel's four letters, e.g. SERY. Employee and device IDs are built on it. */
+  hotel_slug: string;
+  /** e.g. TVT-SERY-2501 - letters, year registered, sequence within that year. */
   hotel_code: string;
   name: string;
   phone: string | null;
@@ -54,14 +45,39 @@ export type Hotel = {
   currency: string;
   login_email: string | null;
   status: HotelStatus;
-  /** Which screens this hotel sees. Employees has no switch: hours need employees. */
-  feature_hours: boolean;
-  feature_amounts: boolean;
-  feature_performance: boolean;
-  feature_tickets: boolean;
-  feature_history: boolean;
+  /** How many people work here, and how many of them are on the Minute app. */
+  employee_count: number | null;
+  minute_app_users: number | null;
+  /** What TVT charges on this hotel's amount, as a percentage. 0 until set. */
+  tvt_fee_pct: number;
   last_employee_no: number;
   last_device_no: number;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ReferralPartner = {
+  id: string;
+  partner_no: number;
+  partner_code: string;
+  name: string;
+  contact_name: string | null;
+  email: string | null;
+  phone: string | null;
+  is_active: boolean;
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type HotelPartner = {
+  id: string;
+  hotel_id: string;
+  partner_id: string;
+  commission_pct: number;
+  started_on: string;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -70,7 +86,6 @@ export type Hotel = {
 export type Profile = {
   id: string;
   role: UserRoleEnum;
-  hotel_id: string | null;
   full_name: string;
   is_demo: boolean;
   access_expires_at: string | null;
@@ -230,45 +245,6 @@ export type DailyAmount = {
   approved_minutes: number;
   hourly_rate: number | null;
   amount: number;
-  created_at: string;
-};
-
-// ---------- Module E ----------
-export type Ticket = {
-  id: string;
-  ticket_no: number;
-  source: TicketSource;
-  raised_by: string | null;
-  hotel_id: string | null;
-  employee_id: string | null;
-  device_id: string | null;
-  category: string;
-  subject: string;
-  description: string;
-  priority: TicketPriority;
-  status: TicketStatus;
-  assigned_to: string | null;
-  resolved_at: string | null;
-  closed_at: string | null;
-  created_at: string;
-  updated_at: string;
-};
-
-export type TicketForward = {
-  id: string;
-  ticket_id: string;
-  note: string;
-  forwarded_by: string | null;
-  forwarded_at: string;
-};
-
-export type TicketMessage = {
-  id: string;
-  ticket_id: string;
-  author_id: string | null;
-  author_role: UserRoleEnum;
-  visibility: MessageVisibility;
-  body: string;
   created_at: string;
 };
 

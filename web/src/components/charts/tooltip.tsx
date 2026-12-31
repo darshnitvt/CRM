@@ -28,8 +28,8 @@ export function ChartTooltip({
   if (!active || !payload?.length) return null;
 
   return (
-    <div className="rounded-lg border bg-[var(--card)] px-3 py-2 shadow-lg">
-      <div className="mb-1 text-xs font-medium text-[var(--muted-foreground)]">{label}</div>
+    <div className="rounded-[18px] border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5">
+      <div className="mb-1 text-[13px] text-[var(--text-muted)]">{label}</div>
       <div className="space-y-0.5">
         {payload.map((entry) => (
           <div key={String(entry.name)} className="flex items-center gap-2 text-sm">
@@ -38,8 +38,8 @@ export function ChartTooltip({
               className="size-2.5 shrink-0 rounded-sm"
               style={{ background: entry.color }}
             />
-            <span className="text-[var(--muted-foreground)]">{String(entry.name)}</span>
-            <span className="tabular ml-auto font-medium">
+            <span className="text-[var(--text-muted)]">{String(entry.name)}</span>
+            <span className="tabular ml-auto font-semibold">
               {format
                 ? format(Number(entry.value), String(entry.name))
                 : Number(entry.value).toFixed(2)}
