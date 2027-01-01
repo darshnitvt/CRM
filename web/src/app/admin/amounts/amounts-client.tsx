@@ -69,6 +69,23 @@ const ROWH = "border-t border-[var(--line-table)] py-3 text-sm font-semibold tex
 /** Columns the design drops below 1121px rather than squeezing. */
 const DESKTOP_ONLY = "max-[1121px]:hidden";
 
+/**
+ * The amount exactly as the database computes it: round(minutes / 60 * rate, 2),
+ * half away from zero, on exact decimals.
+ *
+ * Doing this in binary floating point disagrees with Postgres numeric on about
+ * 3% of minute/rate pairs -- the screen showed 99.57 where the database stored
+ * 99.58. Working in whole cents with integer arithmetic removes the gap, so the
+ * preview while editing always matches the figure that will be saved.
+ */
+function previewAmount(minutes: number, rate: number | string): number {
+  const cents = Math.round(Number(rate) * 100);
+  const n = minutes * cents;
+  const q = Math.floor(n / 60);
+  const r = n - q * 60;
+  return (q + (r * 2 >= 60 ? 1 : 0)) / 100;
+}
+
 export function AmountsClient({ initialHotelId }: { initialHotelId: string }) {
   const [kind, setKind] = React.useState<RangeKind>("month");
   const [anchor, setAnchor] = React.useState(today);
@@ -611,7 +628,7 @@ function HotelAmounts({
                     const amount =
                       shownMinutes == null || rate == null
                         ? null
-                        : (shownMinutes / 60) * Number(rate);
+                        : previewAmount(shownMinutes, rate);
                     return (
                       <TR key={r.id}>
                         <TH scope="row" className={ROWH}>

@@ -94,24 +94,18 @@ const HOTEL_COLUMNS_ALL: Column<ReportHoursRow>[] = [
 ];
 
 /**
- * The ID report, in full. No name, no contact detail, no rate, no amount -
- * adding a line here would undo the privacy boundary that report_ids() exists
- * to keep, and is the one change this file must never take.
+ * The Niyojan report, in full: a date and the approved hours for it.
+ *
+ * Two columns, and no third one may ever be added. Anything that identifies a
+ * hotel, a person or a device - including the TVT- codes, whose letters come
+ * from the hotel's name - undoes the privacy boundary report_ids() exists to
+ * keep. This is the one change this file must never take.
  */
 const ID_COLUMNS: Column<ReportIdRow>[] = [
   { key: "work_date", label: "Date", format: (r) => day(r.work_date) },
-  { key: "hotel_code", label: "Hotel ID", align: "right" },
-  { key: "employee_code", label: "Employee ID", align: "right" },
-  { key: "device_code", label: "Device ID", align: "right" },
-  {
-    key: "total_hours",
-    label: "Recorded hours",
-    align: "right",
-    format: (r) => hoursText(r.total_hours),
-  },
   {
     key: "approved_hours",
-    label: "Approved hours",
+    label: "Hours",
     align: "right",
     format: (r) => hoursText(r.approved_hours),
   },
@@ -324,7 +318,10 @@ function FileLists({ inFile, never }: { inFile: string[]; never: string[] }) {
 }
 
 /** One of the two cards: the heading, the preview, the two lists and the buttons. */
-function ReportCard<T extends { total_hours: number; approved_hours: number }>({
+// The card only lays out whatever columns it is handed, so it does not care
+// which fields a row has. The hotel report still carries both hour columns; the
+// Niyojan report now carries one.
+function ReportCard<T>({
   heading,
   blurb,
   paper,
@@ -460,21 +457,23 @@ export function ReportsClient() {
       : "Recorded and approved hours for this period.",
   };
   const idPaper = {
-    kind: "ID report",
-    title: "IDs and hours",
+    kind: "Hours report",
+    title: "Hours by date",
     subtitle: period,
-    note: "IDs and hours only.",
+    note: "Dates and approved hours only.",
   };
 
   const hotelTotals = sumHours(hotelRows);
-  const idTotals = sumHours(idRows);
+  // Only one hours figure now, so this is summed here rather than by sumHours(),
+  // which expects a recorded column as well.
+  const idApprovedTotal = idRows.reduce((sum, r) => sum + Number(r.approved_hours ?? 0), 0);
   const hotelTotalRow = [
     "Total",
     ...(hotel ? [] : ["", ""]),
     hotelTotals.total.toFixed(1),
     hotelTotals.approved.toFixed(1),
   ];
-  const idTotalRow = ["Total", "", "", "", idTotals.total.toFixed(1), idTotals.approved.toFixed(1)];
+  const idTotalRow = ["Total", idApprovedTotal.toFixed(1)];
 
   function saveHotel(fileFormat: "pdf" | "csv") {
     const scope = hotel ? hotel.hotel_code : "all-hotels";
@@ -497,7 +496,7 @@ export function ReportsClient() {
   function saveIds(fileFormat: "pdf" | "csv") {
     // The name carries dates and nothing else: a file name travels further than
     // the file does, through inboxes, chat windows and shared folders.
-    const name = `tvt-crm-id-report-${stem}`;
+    const name = `tvt-crm-hours-report-${stem}`;
     if (fileFormat === "csv") {
       downloadCsv(idRows, ID_COLUMNS, `${name}.csv`);
       return;
@@ -511,7 +510,7 @@ export function ReportsClient() {
       orientation: "portrait",
       // Written out here, so nothing drawn from the rows can reach the
       // document properties by accident.
-      properties: { title: "ID report", subject: `IDs and hours, ${period}` },
+      properties: { title: "Hours report", subject: `Dates and approved hours, ${period}` },
     });
   }
 
@@ -564,15 +563,15 @@ export function ReportsClient() {
         />
 
         <ReportCard
-          heading="ID report"
-          blurb="For Niyojan. IDs and hours, nothing else."
+          heading="Hours report"
+          blurb="For Niyojan. The date and the approved hours, nothing else."
           paper={idPaper}
           columns={ID_COLUMNS}
           rows={idRows}
           total={idTotalRow}
           state={idsState}
-          inFile={["Hotel, Employee and Device ID", "Date", "Hours"]}
-          never={["Names", "Contact details", "Rates", "Amounts"]}
+          inFile={["Date", "Approved hours"]}
+          never={["Hotel IDs", "Employee IDs", "Device IDs", "Names", "Contact details", "Rates", "Amounts"]}
           onFullPage={() => setFullPage("ids")}
           onSave={saveIds}
         />

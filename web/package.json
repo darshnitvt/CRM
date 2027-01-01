@@ -9,7 +9,8 @@
     "lint": "eslint",
     "seed": "node --env-file=.env.local --env-file=.env.admin.local scripts/seed_demo_data.mjs",
     "logins": "node --env-file=.env.local --env-file=.env.admin.local scripts/setup_demo_logins.mjs",
-    "verify-ids": "node --env-file=.env.local --env-file=.env.admin.local scripts/verify_ids.mjs"
+    "verify-ids": "node --env-file=.env.local --env-file=.env.admin.local scripts/verify_ids.mjs",
+    "trim-demo": "node --env-file=.env.local --env-file=.env.admin.local scripts/trim_demo_data.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.39",

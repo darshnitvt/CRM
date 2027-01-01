@@ -30,8 +30,21 @@ export type Column<T> = {
 };
 
 /** RFC 4180: quote anything with a comma, a quote or a newline; double the quotes. */
+/**
+ * A spreadsheet treats a cell that opens with = + - @ (or a tab/return) as a
+ * formula, so a name like `=HYPERLINK("http://evil","click")` would run when the
+ * exported file is opened. Prefixing it with an apostrophe makes the spreadsheet
+ * read it as text; the apostrophe is not displayed. A genuine negative number is
+ * left alone, so numeric columns still import as numbers.
+ */
+function neutraliseFormula(s: string): string {
+  if (!/^[=+\-@\t\r]/.test(s)) return s;
+  if (/^-?\d+(\.\d+)?$/.test(s)) return s; // a plain number, not a formula
+  return `'${s}`;
+}
+
 function csvCell(value: unknown): string {
-  const s = value == null ? "" : String(value);
+  const s = neutraliseFormula(value == null ? "" : String(value));
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

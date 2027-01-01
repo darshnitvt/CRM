@@ -61,6 +61,8 @@ export const NAV: Record<UserRole, NavItem[]> = {
       summary: "Every change with date, time and user.", group: NAV_GROUPS.results },
     { href: "/admin/connection", label: "Minute app", icon: PlugZap, stage: 6,
       summary: "How hours reach the CRM, and what is still to confirm with the Minute app.", group: NAV_GROUPS.results },
+    { href: "/admin/security", label: "Security", icon: Fingerprint, stage: 6,
+      summary: "Two-step verification for this login: add or remove an authenticator app.", group: NAV_GROUPS.results },
   ]
 
 };

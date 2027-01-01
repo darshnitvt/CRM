@@ -146,12 +146,16 @@ async function call<T>(promise: PromiseLike<{ data: unknown; error: { message: s
   return data as T;
 }
 
+/**
+ * The Niyojan report: a date and the approved hours for it, and nothing else.
+ *
+ * Migration 007 cut this down from six columns. The codes it used to carry
+ * (TVT-HPGD-EMP01) name the hotel in their first four letters, and one row per
+ * employee per day also disclosed how many people a hotel employs. Adding any
+ * field back here undoes that, and is the one change this type must never take.
+ */
 export type ReportIdRow = {
   work_date: string;
-  hotel_code: string;
-  employee_code: string;
-  device_code: string | null;
-  total_hours: number;
   approved_hours: number;
 };
 

@@ -54,6 +54,23 @@ export async function loadAccess(): Promise<AccessResult | null> {
     return { ok: false, reason: "no_profile" };
   }
 
+  // Two-step verification, checked on the server.
+  //
+  // nextLevel is "aal2" once this login has a verified authenticator; until the
+  // six-digit code is accepted the session is still "aal1". Supabase does not
+  // refuse the session itself -- the password alone gets you a token -- so it is
+  // this check that makes the second factor mean anything. Without it, enrolling
+  // an authenticator would change nothing.
+  try {
+    const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (aal?.nextLevel === "aal2" && aal.currentLevel !== "aal2") {
+      return { ok: false, reason: "mfa_required" };
+    }
+  } catch {
+    // If the check itself cannot run, fall through rather than lock the only
+    // administrator out of their own CRM.
+  }
+
   const profile: AccessProfile = {
     id: row.id,
     role: row.role,

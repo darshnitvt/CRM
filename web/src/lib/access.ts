@@ -6,7 +6,8 @@ export type DenialReason =
   | "no_profile"
   | "blocked"
   | "expired"
-  | "wrong_role";
+  | "wrong_role"
+  | "mfa_required";
 
 export const DENIAL_MESSAGE: Record<DenialReason, { title: string; detail: string }> = {
   no_session: {
@@ -30,6 +31,12 @@ export const DENIAL_MESSAGE: Record<DenialReason, { title: string; detail: strin
   wrong_role: {
     title: "You cannot open that dashboard",
     detail: "This login does not have access to that part of the CRM.",
+  },
+  mfa_required: {
+    title: "Finish signing in",
+    detail:
+      "This login has two-step verification turned on. Sign in again and enter the " +
+      "six-digit code from your authenticator app.",
   },
 };
 
